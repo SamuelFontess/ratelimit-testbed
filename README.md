@@ -113,7 +113,7 @@ O gate rápido roda: varredura de segredos, sintaxe de shell, `go vet` e `go tes
 python runner/run.py --phase core --runs-dir runs/
 ```
 
-`runner/matrix.py` enumera 210 corridas (5 seeds × S1=16, S2a=14, S3=12); as chaves diferenciais usam `R = 1×/2×/4× LAMBDA` e `burst = R`, enquanto a carga sintética mantém `ATTACK_RATE` fixo. A retomada exige os cinco artefatos e o `config_sha256` correspondente; configurações alteradas são executadas novamente e tentativas anteriores ficam em `runs/_failed/`, ignoradas pelo consolidador. Sensibilidades não são implementadas; `--phase real` e fases desconhecidas são recusadas.
+`runner/matrix.py` enumera 210 corridas (5 seeds × S1=16, S2a=14, S3=12); as chaves diferenciais usam `R = 1×/2×/4× LAMBDA` e `burst = R`, enquanto a carga sintética mantém `ATTACK_RATE` fixo. A retomada exige os cinco artefatos e o `config_sha256` correspondente, calculado com parâmetros, calibração, `*.go` (exceto `_test.go`) e `go.mod` do alvo/geradores, arquivos `*.tmpl`, `*.js`, `*.conf`, `*.sh` do Nginx e scripts `net/*.sh`; configurações alteradas são executadas novamente e tentativas anteriores ficam em `runs/_failed/`, ignoradas pelo consolidador. Sensibilidades não são implementadas; `--phase real` e fases desconhecidas são recusadas.
 
 ### Rede sintética
 

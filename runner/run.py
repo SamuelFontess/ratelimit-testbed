@@ -37,6 +37,8 @@ NGINX_READY_TIMEOUT_S = 30.0
 NGINX_READY_POLL_S = 0.1
 TOKEN_SECRET_BYTES = 32
 CURL_TIMEOUT_S = 2
+HTTP_OK = "200"
+HTTP_UNAUTHORIZED = "401"
 BUILD_TIMEOUT_S = 120
 COMMAND_TIMEOUT_S = 120
 TEARDOWN_TIMEOUT_S = 30
@@ -214,18 +216,25 @@ class Runner:
             if proc.returncode != 0:
                 raise RunnerError(f"go build {module}: {proc.stderr.strip()}")
 
-    def wait_http(self, url: str, deadline: float):
+    def wait_http(self, url: str, deadline: float, *, accept_unauthorized: bool = False):
         while time.monotonic() < deadline:
             for name, proc in (("Nginx", self._nginx_proc), ("alvo", self._target_proc)):
                 if proc is not None and proc.poll() is not None:
                     raise RunnerError(f"{name} saiu antes da resposta de {url}/api")
             try:
-                probe = subprocess.run(["curl", "-fsS", "-m", str(CURL_TIMEOUT_S), f"{url}/api"],
-                                       capture_output=True, text=True, timeout=CURL_TIMEOUT_S + 1)
+                probe = subprocess.run(
+                    ["curl", "-sS", "-m", str(CURL_TIMEOUT_S), "-w", "\n%{http_code}", f"{url}/api"],
+                    capture_output=True, text=True, timeout=CURL_TIMEOUT_S + 1,
+                )
             except subprocess.TimeoutExpired:
                 probe = None
-            if probe is not None and probe.returncode == 0 and probe.stdout == "ok":
-                return
+            if probe is not None and probe.returncode == 0:
+                body, separator, status = probe.stdout.rpartition("\n")
+                if separator and (
+                    (status == HTTP_OK and body == "ok")
+                    or (accept_unauthorized and status == HTTP_UNAUTHORIZED)
+                ):
+                    return
             time.sleep(NGINX_READY_POLL_S)
         raise RunnerError(f"API do alvo não respondeu 'ok' em {url}/api dentro de {NGINX_READY_TIMEOUT_S}s")
 
@@ -305,24 +314,21 @@ def _render(runner: Runner, run: matrix.Run, run_dir: Path) -> None:
 
 def _code_fingerprint(runner: Runner) -> str:
     if runner._code_fingerprint is None:
-        try:
-            revision = subprocess.run(
-                ["git", "-C", str(runner.root), "rev-parse", "HEAD"],
-                capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
-        except (OSError, subprocess.TimeoutExpired):
-            revision = None
-        if revision is not None and revision.returncode == 0:
-            fingerprint = revision.stdout.strip()
-        else:
-            digest = hashlib.sha256()
-            files = list(runner.bin_dir.glob("*")) + list((runner.root / "nginx").rglob("*.tmpl"))
-            files += list((runner.root / "nginx").rglob("*.js"))
-            files += list((runner.root / "nginx").rglob("*.conf"))
-            for path in sorted(p for p in files if p.is_file()):
-                digest.update(str(path).encode())
-                digest.update(path.read_bytes())
-            fingerprint = digest.hexdigest()
-        runner._code_fingerprint = fingerprint
+        root = runner.root
+        files = []
+        for pattern in ("*.tmpl", "*.js", "*.conf", "*.sh"):
+            files.extend((root / "nginx").rglob(pattern))
+        files.extend((root / "net").glob("*.sh"))
+        for directory in ("target", "gen"):
+            for pattern in ("*.go", "go.mod"):
+                files.extend((root / directory).rglob(pattern))
+        digest = hashlib.sha256()
+        for path in sorted({path for path in files if path.is_file() and not path.name.endswith("_test.go")}):
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+        runner._code_fingerprint = digest.hexdigest()
     return runner._code_fingerprint
 
 
@@ -572,7 +578,13 @@ def run_one(run: matrix.Run, runner: Runner | None = None) -> str:
             [runner._bin("target"), "-addr", TARGET_ADDR, "--max-inflight", str(TARGET_MAX_INFLIGHT)])
         procs["target"] = runner._target_proc
         runner.wait_http(f"http://{TARGET_ADDR}", time.monotonic() + NGINX_READY_TIMEOUT_S)
-        runner.wait_http(_target_url(run.scenario, KEY_PORTS[run.key]), time.monotonic() + NGINX_READY_TIMEOUT_S)
+        target_url = _target_url(run.scenario, KEY_PORTS[run.key])
+        if run.render_key == matrix.K3:
+            runner.wait_http(
+                target_url, time.monotonic() + NGINX_READY_TIMEOUT_S, accept_unauthorized=True
+            )
+        else:
+            runner.wait_http(target_url, time.monotonic() + NGINX_READY_TIMEOUT_S)
         _schedule(runner, run, run_dir)
         margin = _start_at_margin_s(run, runner.calib, runner.margin_s)
         start_at_ms = int((time.time() + margin) * 1000)
