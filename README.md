@@ -4,7 +4,7 @@ Testbed reproduzível para medir o **compromisso entre contenção de HTTP flood
 
 Projeto da disciplina IMD0703 (UFRN), Unidade III. O artigo propõe a comparação; este repositório é o experimento que a executa.
 
-> **Estado em 25/11/2026:** infraestrutura de medição pronta e testada (11 de 15 tarefas); **nenhuma corrida da matriz foi executada ainda**. Faltam o runner, o spike de validação, a calibração e as saídas para o artigo. Este README não apresenta resultado nenhum.
+> **Estado em 25/11/2026:** infraestrutura de medição pronta e testada (12 de 15 tarefas); **nenhuma corrida da matriz foi executada ainda**. Faltam o runner, o spike de validação e a calibração. Este README não apresenta resultado nenhum.
 
 ## A pergunta
 
@@ -58,7 +58,7 @@ O Nginx roda **uma chave por corrida** e é reiniciado a cada corrida (o estado 
 | `nginx/` | config por chave, `render.sh` (uma chave por corrida), njs do token K3, testes | pronto |
 | `gen/attacker/` | gerador de carga com IP de origem por requisição, formas de onda, modos de token | pronto |
 | `gen/legit/` | agenda de chegadas por seed e cliente open-loop | pronto |
-| `analysis/` | consolidação: pft (total, por grupo, limiares de 1 s e 2 s), contenção, goodput, p95/p99 e `late_events` em `results.csv`; IC pareado (t de Student), significância, fronteira de Pareto | parcial: faltam as figuras e tabelas para o artigo |
+| `analysis/` | consolidação: pft (total, por grupo, limiares de 1 s e 2 s), contenção, goodput, p95/p99 e `late_events` em `results.csv`; IC pareado (t de Student), significância, fronteira de Pareto; `outputs.py` gera figuras de Pareto e tabelas LaTeX do artigo | pronto |
 | `spike/` | gates G1 (SNAT), G2 (K2), G3 (K3), G4 (agenda) e G5 (origem por requisição); G6 a G10 pendentes | parcial |
 | `net/` | namespace `gen` com veth, rotas e SNAT do S1 (`netns-setup.sh`, `netns-teardown.sh`), regra do firewall do Windows e testes | pronto |
 | `runner/` | execução retomável da matriz | pendente |
@@ -93,6 +93,14 @@ Consolidar as corridas já executadas em `results/results.csv` (uma linha por co
 ```bash
 python analysis/consolidate.py runs/
 ```
+
+Gerar as saídas do artigo (figuras de Pareto em PDF, tabelas LaTeX incluíveis, critérios C1–C5 e limitações) a partir do `results.csv`:
+
+```bash
+python analysis/outputs.py results/results.csv
+```
+
+Os números saem com vírgula decimal; `results/REPRODUCE.md` grava o comando efetivo.
 
 O gate rápido roda: varredura de segredos, sintaxe de shell, `go vet` e `go test` de `target/`, `gen/attacker/` e `gen/legit/`, `pytest` (K2, K3, token, agenda, estatística, consolidação), o gate G4 e `nginx -t` de cada chave renderizada. Os testes com Nginx usam portas fixas (18080, 18081, 18090, 18091, 18099): rode uma suíte por vez.
 
