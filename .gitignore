@@ -7,6 +7,7 @@ spike/REPORT_WSL.md
 __pycache__/
 .pytest_cache/
 check.tempos.log
+/spike/REPORT.md
 # segredos e backups de roteador: nunca no git (Req 13.4)
 *.cfg
 *.dpapi
