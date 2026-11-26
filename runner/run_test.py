@@ -99,7 +99,7 @@ class FakeRunner(run_mod.Runner):
                          use_netns=False, warmup_s=0.05, duration_s=0.05, margin_s=0.05)
         self.markers = markers
 
-    def wait_http(self, url, deadline):
+    def wait_http(self, url, deadline, *, accept_unauthorized=False):
         self.markers.append(f"ready {url}")
         return True
 
@@ -232,6 +232,71 @@ def test_config_hash_includes_target_inflight_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(run_mod, "TARGET_MAX_INFLIGHT", run_mod.TARGET_MAX_INFLIGHT + 1)
     changed = run_mod._config_sha256(runner, run)
     assert changed != original
+
+
+def test_code_fingerprint_tracks_measurement_sources_not_runner_python(tmp_path, monkeypatch):
+    root, runs_dir, _, _ = _fake_runner(tmp_path)
+    test_source = root / "gen" / "x_test.go"
+    test_source.parent.mkdir(exist_ok=True)
+    test_source.write_text("package gen\nvar TestValue = 1\n", encoding="utf-8")
+    production_source = root / "gen" / "x.go"
+    production_source.write_text("package gen\nvar Value = 1\n", encoding="utf-8")
+    monkeypatch.setattr(run_mod.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("git was called"))
+    before = run_mod._code_fingerprint(run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB)))
+
+    test_source.write_text("package gen\nvar TestValue = 2\n", encoding="utf-8")
+    after_test_change = run_mod._code_fingerprint(
+        run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB))
+    )
+    assert after_test_change == before
+
+    production_source.write_text("package gen\nvar Value = 2\n", encoding="utf-8")
+    after_production_change = run_mod._code_fingerprint(
+        run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB))
+    )
+    assert after_production_change != before
+
+    runner_file = root / "runner" / "run.py"
+    runner_file.parent.mkdir()
+    runner_file.write_text("changed", encoding="utf-8")
+    after_runner_change = run_mod._code_fingerprint(
+        run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB))
+    )
+    assert after_runner_change == after_production_change
+
+    template = root / "nginx" / "test.tmpl"
+    template.write_text("changed", encoding="utf-8")
+    after_template_change = run_mod._code_fingerprint(
+        run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB))
+    )
+    assert after_template_change != after_runner_change
+
+
+@pytest.mark.parametrize(
+    ("key", "cond", "accept_unauthorized"),
+    (("k3", "c4", True), ("k1", "c4", False), ("none", "c1", False)),
+)
+def test_run_one_allows_unauthorized_only_for_k3(tmp_path, key, cond, accept_unauthorized):
+    root, runs_dir, _, _ = _fake_runner(tmp_path)
+
+    class RecordingRunner(FakeRunner):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.probes = []
+
+        def wait_http(self, url, deadline, **kwargs):
+            self.probes.append((url, kwargs))
+
+    runner = RecordingRunner(root, runs_dir, dict(FAKE_CALIB), [])
+    rate = 100 if cond == "c4" else 1
+    run = matrix.Run("s1", key, cond, rate, rate, 1)
+
+    assert run_mod.run_one(run, runner) == "done"
+    assert runner.probes == [
+        (f"http://{run_mod.TARGET_ADDR}", {}),
+        (run_mod._target_url(run.scenario, run_mod.KEY_PORTS[run.key]),
+         {"accept_unauthorized": True} if accept_unauthorized else {}),
+    ]
 
 
 def test_build_recompiles_stale_target_binary(tmp_path, monkeypatch):
@@ -543,6 +608,35 @@ def test_wait_http_rejects_dead_process_and_unexpected_response(tmp_path, monkey
     monkeypatch.setattr(run_mod, "NGINX_READY_POLL_S", 0)
     monkeypatch.setattr(run_mod.subprocess, "run",
                         lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "old", ""))
+    with pytest.raises(run_mod.RunnerError, match="não respondeu 'ok'"):
+        runner.wait_http("http://127.0.0.1:8081", time.monotonic() + 0.01)
+
+
+def test_wait_http_accepts_unauthorized_only_when_enabled(tmp_path, monkeypatch):
+    root, runs_dir, _, _ = _fake_runner(tmp_path)
+    runner = run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB), use_netns=False)
+    monkeypatch.setattr(run_mod, "NGINX_READY_POLL_S", 0)
+    monkeypatch.setattr(
+        run_mod.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "Unauthorized\n401", ""),
+    )
+
+    runner.wait_http(
+        "http://127.0.0.1:8081", time.monotonic() + 1, accept_unauthorized=True
+    )
+    with pytest.raises(run_mod.RunnerError, match="não respondeu"):
+        runner.wait_http("http://127.0.0.1:8081", time.monotonic() + 0.01)
+
+
+def test_wait_http_rejects_non_ok_body_with_http_200(tmp_path, monkeypatch):
+    root, runs_dir, _, _ = _fake_runner(tmp_path)
+    runner = run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB), use_netns=False)
+    monkeypatch.setattr(run_mod, "NGINX_READY_POLL_S", 0)
+    monkeypatch.setattr(
+        run_mod.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "not ok\n200", ""),
+    )
+
     with pytest.raises(run_mod.RunnerError, match="não respondeu 'ok'"):
         runner.wait_http("http://127.0.0.1:8081", time.monotonic() + 0.01)
 
