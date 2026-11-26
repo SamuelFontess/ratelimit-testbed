@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -21,11 +22,113 @@ const (
 	shutdownTimeout   = 10 * time.Second
 )
 
-func handler() http.Handler {
+func handler(maxInflight int) http.Handler {
+	return handlerWithPool(newRequestPool(maxInflight))
+}
+
+func handlerWithPool(pool *requestPool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api", onlyGet(api))
 	mux.HandleFunc("/heavy", onlyGet(heavy))
-	return mux
+	return pool.wrap(mux)
+}
+
+type poolWaiter struct {
+	ready     chan struct{}
+	isGranted bool
+}
+
+type requestPool struct {
+	limit   int
+	active  int
+	mu      sync.Mutex
+	waiters []*poolWaiter
+}
+
+func newRequestPool(limit int) *requestPool {
+	return &requestPool{limit: limit}
+}
+
+func (p *requestPool) acquire(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if p.limit == 0 {
+		return true
+	}
+	p.mu.Lock()
+	if p.active < p.limit && len(p.waiters) == 0 {
+		p.active++
+		p.mu.Unlock()
+		return true
+	}
+	waiter := &poolWaiter{ready: make(chan struct{})}
+	p.waiters = append(p.waiters, waiter)
+	p.mu.Unlock()
+
+	select {
+	case <-waiter.ready:
+		if ctx.Err() != nil {
+			p.cancel(waiter)
+			return false
+		}
+		return true
+	case <-ctx.Done():
+		p.cancel(waiter)
+		return false
+	}
+}
+
+func (p *requestPool) cancel(waiter *poolWaiter) {
+	p.mu.Lock()
+	if waiter.isGranted {
+		if !p.grantNextLocked() {
+			p.active--
+		}
+	} else {
+		for i, queued := range p.waiters {
+			if queued == waiter {
+				copy(p.waiters[i:], p.waiters[i+1:])
+				p.waiters[len(p.waiters)-1] = nil
+				p.waiters = p.waiters[:len(p.waiters)-1]
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+}
+
+func (p *requestPool) release() {
+	if p.limit == 0 {
+		return
+	}
+	p.mu.Lock()
+	if !p.grantNextLocked() {
+		p.active--
+	}
+	p.mu.Unlock()
+}
+
+func (p *requestPool) grantNextLocked() bool {
+	if len(p.waiters) == 0 {
+		return false
+	}
+	waiter := p.waiters[0]
+	p.waiters[0] = nil
+	p.waiters = p.waiters[1:]
+	waiter.isGranted = true
+	close(waiter.ready)
+	return true
+}
+
+func (p *requestPool) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !p.acquire(r.Context()) {
+			return
+		}
+		defer p.release()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func onlyGet(next http.HandlerFunc) http.HandlerFunc {
@@ -75,8 +178,11 @@ func parseMS(raw string) (int, error) {
 	return ms, nil
 }
 
-func run(addr string) error {
-	srv := &http.Server{Addr: addr, Handler: handler(), ReadHeaderTimeout: readHeaderTimeout}
+func run(addr string, maxInflight int) error {
+	if maxInflight < 0 {
+		return fmt.Errorf("max-inflight deve ser maior ou igual a 0: %d", maxInflight)
+	}
+	srv := &http.Server{Addr: addr, Handler: handler(maxInflight), ReadHeaderTimeout: readHeaderTimeout}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -101,8 +207,9 @@ func run(addr string) error {
 
 func main() {
 	addr := flag.String("addr", defaultAddr, "endereco de escuta")
+	maxInflight := flag.Int("max-inflight", 0, "limite global de requisicoes simultaneas")
 	flag.Parse()
-	if err := run(*addr); err != nil {
+	if err := run(*addr, *maxInflight); err != nil {
 		log.Fatal(err)
 	}
 }

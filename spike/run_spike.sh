@@ -44,6 +44,9 @@ write_report() {
     printf '|---|---|---|\n'
     for gate in "${GATE_ORDER[@]}"; do
       ev=$(printf '%s' "${EVIDENCE[$gate]:-}" | sed 's/|/\\|/g')
+      if [[ $gate == G9 && $ev != *"taxa por IP em S3 derivada de S3_IPS e ATTACK_RATE, sem fonte primária"* ]]; then
+        ev="${ev}${ev:+; }taxa por IP em S3 derivada de S3_IPS e ATTACK_RATE, sem fonte primária"
+      fi
       printf '| %s | %s | %s |\n' "$gate" "${RESULTS[$gate]:-}" "$ev"
     done
   } > "$out"

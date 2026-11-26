@@ -12,6 +12,8 @@ readonly ATTACK_V6=fd12:3456:789a::/48
 readonly CONTROL_V6=fd12:3456:789b::/48
 readonly NETNS_GONE_ATTEMPTS=50
 readonly NETNS_GONE_STEP=0.1
+readonly NETNS_STOP_ATTEMPTS=10
+readonly NETNS_STOP_STEP=0.1
 
 fail() { echo "netns-teardown.sh: $*" >&2; exit 1; }
 
@@ -49,7 +51,30 @@ netns_gone() {
   return 1
 }
 
-remove_netns() { ip netns del "$NS" && netns_gone; }
+stop_netns_processes() {
+  local pids pid attempt
+  pids=$(ip netns pids "$NS") || fail "não listou os processos do namespace $NS"
+  [[ -z $pids ]] && return 0
+  while IFS= read -r pid; do
+    [[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null || true
+  done <<<"$pids"
+  for ((attempt = 0; attempt < NETNS_STOP_ATTEMPTS; attempt++)); do
+    pids=$(ip netns pids "$NS") || fail "não listou os processos do namespace $NS"
+    [[ -z $pids ]] && return 0
+    sleep "$NETNS_STOP_STEP"
+  done
+  while IFS= read -r pid; do
+    [[ -n $pid ]] && kill -KILL "$pid" 2>/dev/null || true
+  done <<<"$pids"
+  for ((attempt = 0; attempt < NETNS_STOP_ATTEMPTS; attempt++)); do
+    pids=$(ip netns pids "$NS") || fail "não listou os processos do namespace $NS"
+    [[ -z $pids ]] && return 0
+    sleep "$NETNS_STOP_STEP"
+  done
+  fail "não encerrou os processos do namespace $NS"
+}
+
+remove_netns() { stop_netns_processes && ip netns del "$NS" && netns_gone; }
 remove_link() { ip link del "$HOST_IF"; }
 
 remove_host_route() {

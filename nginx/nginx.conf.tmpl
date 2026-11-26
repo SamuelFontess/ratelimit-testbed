@@ -1,4 +1,5 @@
 worker_processes ${WORKERS};
+worker_rlimit_nofile ${WORKER_RLIMIT_NOFILE};
 daemon off;
 pid ${RUN_DIR}/nginx.pid;
 error_log ${RUN_DIR}/nginx.error.log;

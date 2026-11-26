@@ -1,4 +1,6 @@
 runs/
+/calibration.env
+/runs-calib/
 results/
 *.log
 *.jsonl

@@ -22,6 +22,7 @@ class _Interrupt(Exception):
 
 KEY_PORTS = {"k1": 8081, "k2": 8082, "k3": 8083, "k3addr": 8083, "none": 8084}
 TARGET_ADDR = "127.0.0.1:8080"
+TARGET_MAX_INFLIGHT = 64
 LISTEN_HOST_V4 = "10.77.255.1"
 LISTEN_HOST_V6 = "fd77:255::1"
 TOKEN_PATH = "/token"
@@ -41,6 +42,13 @@ COMMAND_TIMEOUT_S = 120
 TEARDOWN_TIMEOUT_S = 30
 PROC_WAIT_TIMEOUT_S = 10
 
+NGINX_RESOURCE_FAILURES = (
+    "Too many open files",
+    "accept4() failed",
+    "worker_connections are not enough",
+    "setrlimit(RLIMIT_NOFILE",
+    "socket() failed",
+)
 
 CORE_GATES = ("G1", "G2", "G3", "G4", "G5", "G6", "G9", "G10")
 GATE_IDS = tuple(f"G{i}" for i in range(1, 12))
@@ -190,8 +198,13 @@ class Runner:
     def build(self):
         self.bin_dir.mkdir(parents=True, exist_ok=True)
         for module, name in (("target", "target"), ("gen/attacker", "attacker"), ("gen/legit", "legit")):
+            module_dir = self.root / module
             out = self.bin_dir / name
-            if out.exists():
+            source_paths = list(module_dir.rglob("*.go"))
+            source_paths.extend(module_dir / filename for filename in ("go.mod", "go.sum")
+                                if (module_dir / filename).is_file())
+            if out.exists() and all(out.stat().st_mtime_ns >= source.stat().st_mtime_ns
+                                    for source in source_paths):
                 continue
             try:
                 proc = subprocess.run(["go", "build", "-o", str(out), "."], cwd=self.root / module,
@@ -241,7 +254,7 @@ def _run(cmd: list[str]) -> None:
 
 
 def _popen(cmd: list[str], **kw) -> subprocess.Popen:
-    return subprocess.Popen(cmd, preexec_fn=restaura_sinais, **kw)
+    return subprocess.Popen(cmd, start_new_session=True, preexec_fn=restaura_sinais, **kw)
 
 
 def _nginx_worker_ticks(run_dir: Path) -> int | None:
@@ -321,6 +334,7 @@ def _config_sha256(runner: Runner, run: matrix.Run) -> str:
         "warmup": runner.warmup_s,
         "duration": runner.duration_s,
         "margin": runner.margin_s,
+        "max_inflight": TARGET_MAX_INFLIGHT,
     }
     digest.update(json.dumps(config, sort_keys=True, separators=(",", ":")).encode())
     digest.update(_code_fingerprint(runner).encode())
@@ -389,18 +403,65 @@ def _wait_generators(procs: dict, deadline: float) -> None:
             raise RunnerError(f"gerador {name} não terminou no prazo") from None
 
 
-def _kill_proc(proc: subprocess.Popen | None) -> str | None:
-    if proc is None or proc.poll() is not None:
+def _process_group_exists(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_process_group(pgid: int) -> bool:
+    deadline = time.monotonic() + PROC_WAIT_TIMEOUT_S
+    while _process_group_exists(pgid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(NGINX_READY_POLL_S)
+    return True
+
+
+def _force_kill_proc_group(proc: subprocess.Popen) -> str | None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
         return None
-    proc.terminate()
     try:
         proc.wait(timeout=PROC_WAIT_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        try:
-            proc.wait(timeout=PROC_WAIT_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            return f"pid {proc.pid} não encerrou após SIGKILL"
+        return f"pid {proc.pid} não encerrou após SIGKILL"
+    if _wait_process_group(proc.pid):
+        return None
+    return f"grupo de processos {proc.pid} não encerrou após SIGKILL"
+
+
+def _kill_proc(proc: subprocess.Popen | None) -> str | None:
+    if proc is None:
+        return None
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        if proc.poll() is not None:
+            return None
+        proc.terminate()
+    try:
+        proc.wait(timeout=PROC_WAIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return _force_kill_proc_group(proc)
+    return None if _wait_process_group(proc.pid) else _force_kill_proc_group(proc)
+
+
+def _nginx_error_failure(run_dir: Path) -> str | None:
+    try:
+        with (run_dir / "nginx.error.log").open(encoding="utf-8", errors="replace") as log:
+            for line in log:
+                if any(marker in line for marker in NGINX_RESOURCE_FAILURES):
+                    return f"falha de recursos no nginx.error.log: {line.strip()}"
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"não leu nginx.error.log: {exc}"
     return None
 
 
@@ -443,6 +504,7 @@ def _write_meta(runner: Runner, run: matrix.Run, run_dir: Path, status: str, err
         "rate": run.rate, "burst": run.burst, "seed": run.seed, "queue_mode": run.queue_mode,
         "warmup": runner.warmup_s, "duration": runner.duration_s,
         "params": {
+            "max_inflight": TARGET_MAX_INFLIGHT,
             "attack_rate": int(runner.calib["ATTACK_RATE"]),
             "rate_multiplier": run.rate / base_rate if run.cond in ("c3", "c4") and base_rate else None,
             "emit_key": run.emit_key,
@@ -506,7 +568,8 @@ def run_one(run: matrix.Run, runner: Runner | None = None) -> str:
         runner._nginx_proc = _popen(
             [runner.nginx, "-c", str(run_dir / "nginx.conf"), "-p", str(run_dir),
              "-e", str(run_dir / "nginx.error.log")], env=env)
-        runner._target_proc = _popen([runner._bin("target"), "-addr", TARGET_ADDR])
+        runner._target_proc = _popen(
+            [runner._bin("target"), "-addr", TARGET_ADDR, "--max-inflight", str(TARGET_MAX_INFLIGHT)])
         procs["target"] = runner._target_proc
         runner.wait_http(f"http://{TARGET_ADDR}", time.monotonic() + NGINX_READY_TIMEOUT_S)
         runner.wait_http(_target_url(run.scenario, KEY_PORTS[run.key]), time.monotonic() + NGINX_READY_TIMEOUT_S)
@@ -543,10 +606,12 @@ def run_one(run: matrix.Run, runner: Runner | None = None) -> str:
         error = str(exc)
     finally:
         teardown_err = _teardown(runner, procs)
+        nginx_err = _nginx_error_failure(run_dir)
         ended_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        if teardown_err is not None:
-            error = f"{error}; {teardown_err}" if error else teardown_err
-            status, cpu_pct = "failed", None
+        for failure in (teardown_err, nginx_err):
+            if failure is not None:
+                error = f"{error}; {failure}" if error else failure
+                status, cpu_pct = "failed", None
         _write_meta(runner, run, run_dir, status, error, cpu_pct if status == "done" else None,
                     started_at, ended_at, config_sha256 or _config_sha256(runner, run),
                     _prefetch_failures(legit_log))

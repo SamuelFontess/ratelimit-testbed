@@ -64,6 +64,14 @@ Flags idênticas em atacante e legítimo:
 **`results.csv`**: uma linha por corrida `status: done`: `run` (nome do diretório C-NAME), as chaves de `meta.json` (`scenario`, `key`, `cond`, `rate`, `burst`, `seed`, `queue_mode`) + `containment_rps_refused`, `containment_rps_upstream`, `pft`, `pft_same_ip`, `pft_same_prefix`, `pft_control`, `pft_threshold_1s`, `pft_threshold_2s`, `goodput`, `p95`, `p99`, `cpu_pct`, `zone_states`, `late_events`, `computable`.
 `computable = false` quando falta o C1 pareado. Coluna sem dado fica vazia, nunca zero. Gravado por `analysis/consolidate.py <corridas> [--out results/results.csv]`.
 
+## Calibração G9
+
+G9 executa C1 e C2 em S1 com `runner.run.run_one`, `Runner` e os períodos padrão de 30 s de warmup e 120 s de medição. A consolidação usa `analysis/consolidate.py` e o `pft` total, cuja linha de C1 é a fração das próprias transações que falharam. As execuções ficam em `runs-calib/`, fora da matriz. A busca começa em `LAMBDA=100` e `ATTACK_RATE=500`, aumenta a taxa em 500/s até 2.000/s comprovados por G1 e, se C2 ainda não atingir 50%, aumenta λ em 500/s até o limite operacional de 2.000/s. Quando C1 excede 1% antes da busca de λ, reduz λ em passos de 25/s. Há no máximo 8 iterações; nenhum limiar é relaxado.
+
+`S3_IPS=2000` vem da proposta da spec (aproximadamente 2.000 endereços em 250 `/24`); `F_COLOC=0` vem de `runner/matrix.py` (`COLOCATE_FRACTION`), perfil-base sem clientes no `/24` do atacante; `E=1` e `RCLI=2` vêm de `nginx/sample.params.env`, os valores de referência dos templates, pois a spec não fixa valores numéricos. `HOST_LAN_IP` só é gravado quando está no ambiente. `calibration.env` e `runs-calib/` são ignorados pelo Git.
+
+O relatório inclui que a taxa por IP em S3, `ATTACK_RATE / S3_IPS`, é derivada e não tem fonte primária. O arquivo de calibração só é substituído atomicamente depois de C1 ≤ 1% e C2 ≥ 50%; falha ou interrupção não deixa valores parciais.
+
 ## Métricas do consolidador
 
 Definições vigentes desde 2026-11-25 (ver "Mudança de contrato"). `analysis/consolidate.py` é o consumidor; o Runner grava os campos de `meta.json`.
@@ -116,9 +124,15 @@ Cada critério C1 a C5 da Tabela 1 do artigo da Unidade II vira uma linha de `re
 - Prefixos de origem, com rota local e `IP_FREEBIND` em `gen`: atacante e legítimos sob ataque `10.66.0.0/16` e `fd12:3456:789a::/48`; Grupo_Controle `10.67.0.0/16` e `fd12:3456:789b::/48`, nunca usados pelo atacante.
 - Em S1, o SNAT acontece no `postrouting` do namespace `gen` (saída por `veth-g`) e reescreve só `10.66.0.0/16` para `10.77.255.2`; `10.67.0.0/16` não sofre SNAT. Tabela `nft` dedicada `testbed_nat`, nunca as tabelas do sistema (`ip nat` já existe e pertence a outro serviço).
 - Ciclo de vida: `net/netns-setup.sh [s1|s2a|s3]` cria tudo (idempotente, desfaz se um passo falha) e `net/netns-teardown.sh` remove tudo (código 0 quando nada existe). A faixa de portas efêmeras `1024 65535` vale só dentro de `gen`; a raiz nunca muda. A tabela `testbed_nat` vive dentro de `gen` e some com o namespace.
+- Nginx usa `DEFAULT_WORKER_CONNECTIONS=262144` em todas as chaves (`k1`, `k2`, `k3`, `k3addr` e `none`). O limite de descritores é `2 × WORKER_CONNECTIONS + 1024 = 525312`; na VM oficial, o hard limit observado é `1048576`. O Runner invalida a corrida se `nginx.error.log` contiver `Too many open files`, `accept4() failed`, `worker_connections are not enough` ou `socket() failed`; o teardown encerra processos residentes em `gen` antes de apagar o namespace.
 - Em S1, `net.netfilter.nf_conntrack_tcp_timeout_time_wait` em `gen` vale `2` s: o endereço do SNAT tem 64512 portas para cada porta de destino, então a 2000 conexões/s cada porta volta a ser usada a cada 32 s e o padrão do kernel (120 s) esgotaria os contextos. A raiz nunca muda; `nf_conntrack_max` é global e não é tocado.
 - Quando a cadeia `INPUT` do firewall fecha o resto (regra terminal `REJECT`/`DROP` ou política `DROP`), o setup insere `-I INPUT 1 -i veth-h -m comment --comment testbed-veth-h -j ACCEPT` e o teardown remove só essa regra; com `iptables`/`ip6tables` ausente ou cadeia que já aceita, nada é alterado. É a única alteração de tabela do sistema feita pelos scripts.
 - Nenhum prefixo da rede sintética pode sobrepor `10.0.0.0/24` (LAN real), `100.64.0.0/10` (Tailscale), `26.0.0.0/8` (Radmin) ou `192.168.56.0/24` (VirtualBox).
+
+## C-TARGET: alvo Go
+
+- `target --max-inflight N` limita a quantidade global de handlers em execução; `N=0` (padrão) não limita, valores negativos são rejeitados. O Runner fixa `N=64`, grava-o em `meta.json.params.max_inflight` e o inclui em `config_sha256`.
+- `/api` e `/heavy` compartilham o mesmo pool FIFO. A vaga fica ocupada até o handler terminar; `GET /heavy?ms=M` a mantém por M milissegundos. Esperas usam o contexto da requisição, sem timeout próprio; cancelamento remove o cliente da fila. O middleware libera a vaga também durante panic.
 
 ## Contrato do token K3
 
@@ -262,3 +276,6 @@ Qualquer alteração depois do congelamento é registrada neste arquivo, com dat
 | 2026-11-26 | C-CLI | Margem do `--start-at`: base de 5 s +, só no K3, `N / max(int(E), 1) + 2 s`; o `E` renderizado e o usado pela margem são o mesmo inteiro. O runner grava `params.start_at_margin_s`. Quando o prefetch do legítimo falha, ele segue sem token conforme C-CLI e `meta.json.prefetch_failures` registra a contagem do log | runner (T11), legítimo (T9), consolidador |
 | 2026-11-26 | `meta.json`, retomada | `config_sha256` cobre calibração, parâmetros da corrida e revisão Git, ou hashes de binários/templates se não houver revisão. `scan_done` exige hash correspondente e os cinco artefatos; tentativa substituída fica em `runs/_failed/`, fora do alcance do consolidador | runner (T11), consolidador |
 | 2026-11-26 | C-NAME, runner | `attacker.jsonl` vazio é obrigatório também em C1/C3, que não iniciam atacante. O runner rejeita gate duplicado e só inicia após verificar portas livres; sondas esperam processos Nginx/alvo vivos e o corpo `/api` igual a `ok`. Fase `real` e fases desconhecidas são recusadas | runner (T11), consolidador |
+| 2026-11-26 | C-TARGET, `meta.json` | O alvo aceita `--max-inflight N` (padrão 0, ilimitado); `/api` e `/heavy` compartilham um pool FIFO. O Runner usa 64 vagas e registra o valor nos parâmetros e no hash de configuração | alvo Go, runner, consolidador |
+| 2026-11-26 | C-NET, Runner | `worker_rlimit_nofile` deriva de `2 × WORKER_CONNECTIONS + 1024`; mensagens de esgotamento de descritores/conexões no `nginx.error.log` invalidam a corrida; o teardown encerra processos residentes em `gen` antes de apagar o namespace | Nginx, runner, net |
+| 2026-11-26 | C-NET | `DEFAULT_WORKER_CONNECTIONS=262144` (igual em todas as chaves, inclusive `none`); `worker_rlimit_nofile=525312`, abaixo do hard limit `1048576` observado na VM oficial | Nginx, Runner, gates G9/G10 |

@@ -71,6 +71,7 @@ def build_fake_root(tmp_path: Path) -> tuple[Path, Path, Path]:
         'echo $$ > "$pdir/nginx.pid"\n'
         ': > "$pdir/nginx.access.log"\n'
         ': > "$pdir/nginx.error.log"\n'
+        'if [ -n "${NGINX_ERROR_MESSAGE:-}" ]; then printf "%s\\n" "$NGINX_ERROR_MESSAGE" >> "$pdir/nginx.error.log"; fi\n'
         'trap "exit 0" TERM INT\n'
         'while :; do sleep 0.05; done\n'
     ))
@@ -132,10 +133,13 @@ def test_run_one_step_order(tmp_path, monkeypatch):
     _, runs_dir, runner, log = _fake_runner(tmp_path)
     run = matrix.Run("s1", "k1", "c4", 100, 100, 1)
     process_order = []
+    target_command = []
     popen = run_mod._popen
 
     def recording_popen(cmd, **kwargs):
         process_order.append(Path(cmd[0]).name)
+        if Path(cmd[0]).name == "target":
+            target_command.extend(cmd)
         return popen(cmd, **kwargs)
 
     monkeypatch.setattr(run_mod, "_popen", recording_popen)
@@ -145,6 +149,55 @@ def test_run_one_step_order(tmp_path, monkeypatch):
     order = [line.split()[0] for line in _read_log(log) if line.startswith(synchronous_steps)]
     assert order == ["setup", "render", "schedule", "teardown"]
     assert process_order == ["nginx", "target", "legit", "attacker"]
+    assert target_command[-2:] == ["--max-inflight", str(run_mod.TARGET_MAX_INFLIGHT)]
+
+
+@pytest.mark.parametrize(
+    "message",
+    (
+        "Too many open files",
+        "accept4() failed",
+        "worker_connections are not enough",
+        "setrlimit(RLIMIT_NOFILE, 525312) failed",
+        "socket() failed",
+    ),
+)
+def test_nginx_resource_errors_invalidate_run(tmp_path, monkeypatch, message):
+    _, runs_dir, runner, _ = _fake_runner(tmp_path)
+    monkeypatch.setenv("NGINX_ERROR_MESSAGE", message)
+    run = matrix.Run("s1", "k1", "c4", 100, 100, 1)
+
+    assert run_mod.run_one(run, runner) == "failed"
+    meta = json.loads((runs_dir / run.cname() / "meta.json").read_text(encoding="utf-8"))
+    assert meta["status"] == "failed"
+    assert message in meta["error"]
+
+
+def test_teardown_kills_generator_group_after_wrapper_exits(tmp_path, monkeypatch):
+    _, runs_dir, runner, _ = _fake_runner(tmp_path)
+    marker = tmp_path / "child-stopped"
+    ready = tmp_path / "child-ready"
+    monkeypatch.setenv("TESTBED_CHILD_MARKER", str(marker))
+    monkeypatch.setenv("TESTBED_CHILD_READY", str(ready))
+    attacker = runs_dir / ".bin" / "attacker"
+    attacker.write_text(
+        "#!/usr/bin/env bash\n"
+        "(trap 'printf stopped > \"$TESTBED_CHILD_MARKER\"; exit 0' TERM; "
+        ": > \"$TESTBED_CHILD_READY\"; while :; do sleep 0.05; done) &\n"
+        "while [[ ! -e \"$TESTBED_CHILD_READY\" ]]; do sleep 0.01; done\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    attacker.chmod(attacker.stat().st_mode | stat.S_IEXEC)
+
+    def fail_wait(*_):
+        raise run_mod.RunnerError("falha injetada após a geração")
+
+    monkeypatch.setattr(run_mod, "_wait_generators", fail_wait)
+    run = matrix.Run("s1", "k1", "c2", 1, 1, 1)
+
+    assert run_mod.run_one(run, runner) == "failed"
+    assert marker.read_text(encoding="utf-8") == "stopped"
 
 
 def test_nginx_restart_not_reload(tmp_path):
@@ -168,7 +221,44 @@ def test_run_one_done_writes_five_artifacts(tmp_path):
     assert meta["scenario"] == "s1" and meta["key"] == "k1" and meta["cond"] == "c4"
     assert meta["rate"] == 100 and meta["burst"] == 100
     assert meta["params"]["attack_rate"] == 200
+    assert meta["params"]["max_inflight"] == run_mod.TARGET_MAX_INFLIGHT
     assert (run_dir / "params.env").read_text(encoding="utf-8").startswith("PORT=8081\nQUEUE_MODE=nodelay\nR=100\n")
+
+
+def test_config_hash_includes_target_inflight_limit(tmp_path, monkeypatch):
+    _, _, runner, _ = _fake_runner(tmp_path)
+    run = matrix.Run("s1", "none", "c1", 1, 1, 1)
+    original = run_mod._config_sha256(runner, run)
+    monkeypatch.setattr(run_mod, "TARGET_MAX_INFLIGHT", run_mod.TARGET_MAX_INFLIGHT + 1)
+    changed = run_mod._config_sha256(runner, run)
+    assert changed != original
+
+
+def test_build_recompiles_stale_target_binary(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    runs_dir = tmp_path / "runs"
+    bin_dir = runs_dir / ".bin"
+    for module, name in (("target", "target"), ("gen/attacker", "attacker"), ("gen/legit", "legit")):
+        module_dir = root / module
+        module_dir.mkdir(parents=True)
+        source = module_dir / "main.go"
+        source.write_text("package main\n", encoding="utf-8")
+        binary = bin_dir / name
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"old")
+        source_time, binary_time = (2, 1) if module == "target" else (1, 2)
+        os.utime(source, (source_time, source_time))
+        os.utime(binary, (binary_time, binary_time))
+    commands = []
+
+    def build(cmd, **kwargs):
+        commands.append((cmd, kwargs["cwd"]))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(run_mod.subprocess, "run", build)
+    runner = run_mod.Runner(root, runs_dir=runs_dir, calib=dict(FAKE_CALIB))
+    runner.build()
+    assert [Path(cwd).name for _, cwd in commands] == ["target"]
 
 
 @pytest.mark.parametrize("cond", ("c1", "c3"))
