@@ -83,6 +83,29 @@ Definições vigentes desde 2026-11-25 (ver "Mudança de contrato"). `analysis/c
 - **`cpu_pct`** (opcional em `meta.json`, número): uso médio de CPU do processo do Nginx durante a janela, em % (100 = um núcleo inteiro). Ausente: coluna vazia.
 - **`zone_states`** (opcional em `meta.json`): objeto `{zona: fração}` com a fração de estados ocupados no fim da janela, cada valor em `[0, 1]`. Zonas: `k1`, `k2` e, no K3, `k3_ceiling` (teto por prefixo), `k3_client` (por cliente) e `k3_emit` (emissão em `/token`). Vai para o CSV como JSON ordenado por chave. Ausente: coluna vazia.
 
+## Saídas para o artigo (`analysis/outputs.py`)
+
+`analysis/outputs.py <results.csv> [--out results/]` lê o `results.csv` do consolidador e gera, em `results/`, as figuras e tabelas LaTeX do artigo (Req 16). Uma execução produz tudo; `results/REPRODUCE.md` registra o comando efetivo (com `--out` e caminhos entre aspas). Não há arquivos `.cmd` por artefato. Nenhuma saída entra no git (`results/` está no `.gitignore`).
+
+- **Escopo:** corridas `cond = c4`, `queue_mode = nodelay`, `computable = True` e com `pft` preenchido. Linhas `computable = false` (em C4 nodelay) são excluídas e contadas na nota de cada tabela por cenário. O ponto `delay` é sensibilidade e fica fora da comparação central.
+- **Validação numérica:** `read_results` rejeita `pft`/`pft_same_ip` fora de `[0, 1]` ou não finitos, `containment_rps_refused` negativo/não finito, `rate` não positivo/não finito e `seed` não inteiro, com caminho, linha e campo.
+- **Taxa base:** a menor taxa comum às três chaves K1/K2/K3 em C4 (interseção das taxas usáveis); sem taxa comum, erro com contexto. A figura de Pareto usa a varredura completa de `rate`.
+- **Contenção** no eixo x da figura é `containment_rps_refused` (req/s do atacante recusadas), definida em "Métricas do consolidador".
+- **Pareamento por seed:** a diferença entre duas chaves é calculada por `stats.paired_ci` sobre a lista de pft por seed (mesma seed casada, mínimo `stats.MIN_SEEDS`), nunca sobre médias independentes; `stats.significant` marca como não significativa a diferença cujo IC contém zero. A fronteira de Pareto usa `stats.pareto_frontier`.
+- **Formato:** números com vírgula decimal (4 algarismos significativos); `0,000` é zero medido e `---` é não medido. Intervalo de confiança entre colchetes com separador `;`.
+
+### Mapeamento critério → métrica (Tabela 1 da Unidade II)
+
+Cada critério C1 a C5 da Tabela 1 do artigo da Unidade II vira uma linha de `results/criterios.tex`; a célula mostra o valor medido ou `---` (não medido). Não há confirmação nem refutação: célula vazia é apenas ausência de medição. A tabela de taxa base é ponto descritivo complementar; a conclusão está na fronteira de Pareto e nas comparações pareadas.
+
+| Critério | Métrica de `results.csv` | Estado | Porquê |
+|---|---|---|---|
+| C1 — dano a quem divide o IP | `pft_same_ip` em S1, C4, taxa base | medido ou `---` (grupo sem pares) | S1 é o CGNAT: legítimos e ataque dividem o IPv4 |
+| C2 — rotação de prefixos IPv6 | `pft` e `containment_rps_refused` em S2a, C4, taxa base | `pft / contenção` | S2a é a rotação dentro de um `/64` |
+| C3 — muitos IPs (proxy residencial) | `pft` e `containment_rps_refused` em S3, C4, taxa base | `pft / contenção` | S3 é o pool de ~2.000 IPs |
+| C4 — atacante com token válido | `pft` do K3 em C4 (média dos três cenários; `---` se faltar algum) | K3 medido; K1/K2 `---` (não usam token) | só o K3 confere token |
+| C5 — compara chaves sob o mesmo atacante | Δ pft pareado por seed (IC 95%) em S1; IC por cenário nas tabelas de pft | IC + `significativa`/`não significativa` | a comparação pareada é a própria meta |
+
 ## C-NET: rede sintética (valores fixos)
 
 - Namespace `gen`; veth `veth-h` (namespace raiz) ↔ `veth-g` (namespace `gen`).
