@@ -4,7 +4,7 @@ Testbed reproduzível para medir o **compromisso entre contenção de HTTP flood
 
 Projeto da disciplina IMD0703 (UFRN), Unidade III. O artigo propõe a comparação; este repositório é o experimento que a executa.
 
-> **Estado em 25/11/2026:** infraestrutura de medição pronta e testada (12 de 15 tarefas); **nenhuma corrida da matriz foi executada ainda**. Faltam o runner, o spike de validação e a calibração. Este README não apresenta resultado nenhum.
+> **Estado em 26/11/2026:** infraestrutura de medição, gates do spike (G1 a G6 e G10) e runner da matriz prontos e testados; **nenhuma corrida da matriz foi executada ainda**. Faltam a calibração (G9), as sensibilidades e a fase real. Este README não apresenta resultado científico.
 
 ## A pergunta
 
@@ -61,7 +61,7 @@ O Nginx roda **uma chave por corrida** e é reiniciado a cada corrida (o estado 
 | `analysis/` | consolidação: pft (total, por grupo, limiares de 1 s e 2 s), contenção, goodput, p95/p99 e `late_events` em `results.csv`; IC pareado (t de Student), significância, fronteira de Pareto; `outputs.py` gera figuras de Pareto e tabelas LaTeX do artigo | pronto |
 | `spike/` | gates G1 (SNAT), G2 (K2), G3 (K3), G4 (agenda), G5 (origem por requisição), G6 (zona/CPU/log) e G10 (7 testes de aceitação), com `run_spike.sh` (grava `REPORT.md`); G7 e G8 (camada física) rodam no WSL por `run_spike_wsl.sh`; G9 (calibração) pendente | parcial |
 | `net/` | namespace `gen` com veth, rotas e SNAT do S1 (`netns-setup.sh`, `netns-teardown.sh`), regra do firewall do Windows e testes | pronto |
-| `runner/` | execução retomável da matriz | pendente |
+| `runner/` | execução retomável da matriz | pronto |
 | `env/` | instalação e verificação do ambiente | pronto |
 | `CONTRACTS.md` | contratos congelados entre as peças | pronto |
 
@@ -103,6 +103,16 @@ python analysis/outputs.py results/results.csv
 Os números saem com vírgula decimal; `results/REPRODUCE.md` grava o comando efetivo.
 
 O gate rápido roda: varredura de segredos, sintaxe de shell, `go vet` e `go test` de `target/`, `gen/attacker/` e `gen/legit/`, `pytest` (K2, K3, token, agenda, estatística, consolidação), o gate G4 e `nginx -t` de cada chave renderizada. Os testes com Nginx usam portas fixas (18080, 18081, 18090, 18091, 18099): rode uma suíte por vez.
+
+### Runner da matriz
+
+`runner/run.py` executa a matriz do núcleo de forma retomável, uma corrida por vez, recusando-se a rodar sem os gates do núcleo (`G1`–`G6`, `G9`, `G10`) em `PASS` no `spike/REPORT.md` e sem `calibration.env`. Cada corrida: netns (`gen`) → `render.sh` → Nginx próprio (reiniciado, `daemon off`) → alvo → agenda + geradores sincronizados por `--start-at` → coleta dos 5 artefatos do C-NAME → `meta.json` → teardown em `finally`. C1/C3 gravam `attacker.jsonl` vazio. O prefetch legítimo pode seguir sem token; a contagem fica em `meta.json`. Erro de ambiente aborta com código ≠ 0 e nunca vira dado.
+
+```bash
+python runner/run.py --phase core --runs-dir runs/
+```
+
+`runner/matrix.py` enumera 210 corridas (5 seeds × S1=16, S2a=14, S3=12); as chaves diferenciais usam `R = 1×/2×/4× LAMBDA` e `burst = R`, enquanto a carga sintética mantém `ATTACK_RATE` fixo. A retomada exige os cinco artefatos e o `config_sha256` correspondente; configurações alteradas são executadas novamente e tentativas anteriores ficam em `runs/_failed/`, ignoradas pelo consolidador. Sensibilidades não são implementadas; `--phase real` e fases desconhecidas são recusadas.
 
 ### Rede sintética
 

@@ -232,6 +232,33 @@ def write_run(root, name, meta_json, legit=(), attacker=(), log=()):
     return run
 
 
+def test_consolidate_accepts_empty_attacker_and_ignores_preserved_failures(tmp_path):
+    name = "s2a__none__c1__r1__burst1__seed1__nodelay"
+    legit = [tx(1, 12.0)]
+    write_run(tmp_path, name, meta(scenario="s2a", key="none", cond="c1", rate=1, burst=1), legit=legit)
+    failed_dir = tmp_path / "_failed"
+    failed_dir.mkdir()
+    write_run(failed_dir, name + "-retry", meta(scenario="s2a", key="none", cond="c1", rate=1, burst=1))
+    write_run(tmp_path, "s2a__k3addr__c3__r100__burst100__seed1__nodelay",
+              meta(scenario="s2a", key="k3addr", cond="c3", medium="virtual"), legit=legit)
+
+    rows = consolidate(tmp_path)
+
+    assert len(rows) == 2
+    assert {row["key"] for row in rows} == {"none", "k3addr"}
+
+
+def test_consolidator_rejects_unknown_key_and_medium(tmp_path):
+    run = write_run(tmp_path, "bad", meta(key="k3-address"))
+
+    with pytest.raises(ValueError, match="campo 'key'"):
+        consolidate(tmp_path)
+
+    (run / "meta.json").write_text(json.dumps(meta(medium="local")), encoding="utf-8")
+    with pytest.raises(ValueError, match="campo 'medium'"):
+        consolidate(tmp_path)
+
+
 def rows_by_run(runs_dir):
     return {row["run"]: row for row in consolidate(runs_dir)}
 

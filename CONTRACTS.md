@@ -40,8 +40,8 @@ Flags idênticas em atacante e legítimo:
   nginx.access.log  nginx.error.log  attacker.jsonl  legit.jsonl  meta.json
 ```
 
-- `cond ∈ {c1,c2,c3,c4}`; `key ∈ {k1,k2,k3,none}` (`none` em c1/c2).
-- `meta.json` traz versões, params, checksum das configs e status.
+- `cond ∈ {c1,c2,c3,c4}`; `key ∈ {k1,k2,k3,k3addr,none}` (`none` em c1/c2). `rate` e `burst` no nome são os valores efetivos do limitador; para C1/C2, ambos são 1.
+- `attacker.jsonl` existe também em C1/C3, vazio quando o gerador não roda. `meta.json` grava parâmetros, versões, hash da calibração/configuração/código, `medium` (`virtual|wifi|cabo|tailscale`) e status; `prefetch_failures` registra quantos tokens do legítimo não foram obtidos.
 
 ## Modelo de dados
 
@@ -56,8 +56,8 @@ Flags idênticas em atacante e legítimo:
 | `group` | enum | `same_ip`, `same_prefix`, `control` (só no legítimo) |
 | `t_plan`, `late_ms` | float | só no legítimo |
 
-**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium (wifi|cabo|tailscale), started_at, ended_at, status: done|failed, error?, cpu_pct?, zone_states?}`.
-`status: done` exige os 5 artefatos do C-NAME. `warmup` e `duration` (s, no nível do objeto) definem a janela do ataque; `cpu_pct` e `zone_states` são opcionais (ver "Métricas do consolidador").
+**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium (virtual|wifi|cabo|tailscale), started_at, ended_at, status: done|failed, error?, prefetch_failures?, cpu_pct?, zone_states?}`.
+`status: done` exige os 5 artefatos do C-NAME. `config_sha256` cobre a calibração, os parâmetros da corrida e a revisão Git (ou hashes de binários/templates sem revisão); mudança de configuração invalida a retomada e executa outra vez, preservando a tentativa anterior em `runs/_failed/`, que o consolidador ignora. `warmup` e `duration` (s, no nível do objeto) definem a janela do ataque; `cpu_pct` e `zone_states` são opcionais (ver "Métricas do consolidador").
 
 **`calibration.env`**: `LAMBDA`, `ATTACK_RATE`, `S3_IPS`, `E`, `F_COLOC`, `RCLI`, `HOST_LAN_IP` (opcional).
 
@@ -256,3 +256,9 @@ Qualquer alteração depois do congelamento é registrada neste arquivo, com dat
 | 2026-11-25 | C-NET/G1 | O zero absoluto de descarte de conntrack no G1 virou tolerância de 0,01% sobre `drop+insert_failed` das conexões na janela (`G1_CT_LOSS_MAX_FRACTION`, padrão 0,0001); `early_drop` e `EADDRNOTAVAIL` continuam zero. Motivo: 2 de 4 corridas na VM com `drop+1`/`insert_failed+1` em ~120 mil conexões (colisão rara de tupla do NAT), ~0,001% das transações, abaixo da resolução de 1% do pft | gates G1 e G5, README, guia de validade |
 | 2026-11-25 | `meta.json`, `results.csv` | Seção "Métricas do consolidador" acrescentada: janela `[warmup, warmup + duration)`, regra de sobreposição, casamento por (`scenario`, `seed`) e (`cid`, ordem), falha por `outcome` ou limiar, contenção, goodput, p95/p99, `late_events`; `meta.json` passa a exigir `warmup` e `duration` e aceita `cpu_pct` e `zone_states`; `results.csv` ganha `run`, `pft_threshold_1s` e `pft_threshold_2s` | consolidador (`analysis/consolidate.py`), runner (a gravar os campos) |
 | 2026-11-25 | C-NET (camada física) | Com `PHYS=1`, o render acrescenta o listener em `HOST_LAN_IP` e serve `/probe.html` no K1; `HOST_LAN_IP` vem do ambiente ou de `calibration.env`. `spike/run_spike_wsl.sh --medium wifi|cabo|tailscale` executa G7 e G8 no WSL e grava `spike/REPORT_WSL.md` (gerado, fora do git); o valor segue o vocabulário de `meta.json.medium` (Req 12.5) | spike (G7/G8), runner (`medium`), README, guia de validade |
+| 2026-11-26 | C-NAME, C-NET | A chave ganha o valor `k3addr` (K3 com `EMIT_KEY=addr`, mesma porta 8083 do `k3`); a condição `none` ganha porta própria 8084 no Nginx | runner (T11), nginx (T5) |
+| 2026-11-26 | Matriz do núcleo | O runner enumera 210 corridas: 5 seeds × (S1=16, S2a=14, S3=12). As chaves diferenciadoras varrem `R = k × LAMBDA` para `k = 1,2,4`, as demais têm um ponto; `burst = R × 1 s`. No K3, `k3_ceiling` usa R, `k3_emit` usa E e `k3_client` usa RCLI; as zonas recebem o burst renderizado. `ATTACK_RATE` permanece fixo em todas as chaves e pontos. C1/C2 usam `none`; `rate` e `burst` no nome/meta são o valor efetivo R (1 em C1/C2); `N=50`, `medium=virtual` | runner (T11), consolidador |
+| 2026-11-26 | Token K3 | O atacante do núcleo roda `token-mode = valid-reuse` (uma identidade `atk-<seed>-0`, um token reutilizado), medindo teto `RCLI` por cliente e teto `R` por prefixo; `farm`/emissão por endereço ficam nas sensibilidades. `TOKEN_SECRET` é sorteado uma vez por instância do runner, reutilizado entre corridas e nunca gravado em arquivo versionado | runner (T11), atacante (T8) |
+| 2026-11-26 | C-CLI | Margem do `--start-at`: base de 5 s +, só no K3, `N / max(int(E), 1) + 2 s`; o `E` renderizado e o usado pela margem são o mesmo inteiro. O runner grava `params.start_at_margin_s`. Quando o prefetch do legítimo falha, ele segue sem token conforme C-CLI e `meta.json.prefetch_failures` registra a contagem do log | runner (T11), legítimo (T9), consolidador |
+| 2026-11-26 | `meta.json`, retomada | `config_sha256` cobre calibração, parâmetros da corrida e revisão Git, ou hashes de binários/templates se não houver revisão. `scan_done` exige hash correspondente e os cinco artefatos; tentativa substituída fica em `runs/_failed/`, fora do alcance do consolidador | runner (T11), consolidador |
+| 2026-11-26 | C-NAME, runner | `attacker.jsonl` vazio é obrigatório também em C1/C3, que não iniciam atacante. O runner rejeita gate duplicado e só inicia após verificar portas livres; sondas esperam processos Nginx/alvo vivos e o corpo `/api` igual a `ok`. Fase `real` e fases desconhecidas são recusadas | runner (T11), consolidador |
