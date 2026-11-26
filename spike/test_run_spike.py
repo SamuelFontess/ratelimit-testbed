@@ -57,6 +57,7 @@ cat "{saida}"
     assert linhas[3] == "| G2 | FAIL | falha \\| motivo |"
     assert "| G9 | PENDENTE |" in linhas[10]
     assert "| G11 | stretch |" in linhas[12]
+    assert "taxa por IP em S3 derivada de S3_IPS e ATTACK_RATE, sem fonte primária" in linhas[10]
 
 
 def test_counted_todos_pass_retorna_zero(tmp_path):

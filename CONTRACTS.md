@@ -64,6 +64,14 @@ Flags idênticas em atacante e legítimo:
 **`results.csv`**: uma linha por corrida `status: done`: `run` (nome do diretório C-NAME), as chaves de `meta.json` (`scenario`, `key`, `cond`, `rate`, `burst`, `seed`, `queue_mode`) + `containment_rps_refused`, `containment_rps_upstream`, `pft`, `pft_same_ip`, `pft_same_prefix`, `pft_control`, `pft_threshold_1s`, `pft_threshold_2s`, `goodput`, `p95`, `p99`, `cpu_pct`, `zone_states`, `late_events`, `computable`.
 `computable = false` quando falta o C1 pareado. Coluna sem dado fica vazia, nunca zero. Gravado por `analysis/consolidate.py <corridas> [--out results/results.csv]`.
 
+## Calibração G9
+
+G9 executa C1 e C2 em S1 com `runner.run.run_one`, `Runner` e os períodos padrão de 30 s de warmup e 120 s de medição. A consolidação usa `analysis/consolidate.py` e o `pft` total, cuja linha de C1 é a fração das próprias transações que falharam. As execuções ficam em `runs-calib/`, fora da matriz. A busca começa em `LAMBDA=100` e `ATTACK_RATE=500`, aumenta a taxa em 500/s até 2.000/s comprovados por G1 e, se C2 ainda não atingir 50%, aumenta λ em 500/s até o limite operacional de 2.000/s. Quando C1 excede 1% antes da busca de λ, reduz λ em passos de 25/s. Há no máximo 8 iterações; nenhum limiar é relaxado.
+
+`S3_IPS=2000` vem da proposta da spec (aproximadamente 2.000 endereços em 250 `/24`); `F_COLOC=0` vem de `runner/matrix.py` (`COLOCATE_FRACTION`), perfil-base sem clientes no `/24` do atacante; `E=1` e `RCLI=2` vêm de `nginx/sample.params.env`, os valores de referência dos templates, pois a spec não fixa valores numéricos. `HOST_LAN_IP` só é gravado quando está no ambiente. `calibration.env` e `runs-calib/` são ignorados pelo Git.
+
+O relatório inclui que a taxa por IP em S3, `ATTACK_RATE / S3_IPS`, é derivada e não tem fonte primária. O arquivo de calibração só é substituído atomicamente depois de C1 ≤ 1% e C2 ≥ 50%; falha ou interrupção não deixa valores parciais.
+
 ## Métricas do consolidador
 
 Definições vigentes desde 2026-11-25 (ver "Mudança de contrato"). `analysis/consolidate.py` é o consumidor; o Runner grava os campos de `meta.json`.
