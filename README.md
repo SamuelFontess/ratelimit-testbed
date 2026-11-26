@@ -59,7 +59,7 @@ O Nginx roda **uma chave por corrida** e é reiniciado a cada corrida (o estado 
 | `gen/attacker/` | gerador de carga com IP de origem por requisição, formas de onda, modos de token | pronto |
 | `gen/legit/` | agenda de chegadas por seed e cliente open-loop | pronto |
 | `analysis/` | consolidação: pft (total, por grupo, limiares de 1 s e 2 s), contenção, goodput, p95/p99 e `late_events` em `results.csv`; IC pareado (t de Student), significância, fronteira de Pareto; `outputs.py` gera figuras de Pareto e tabelas LaTeX do artigo | pronto |
-| `spike/` | gates G1 (SNAT), G2 (K2), G3 (K3), G4 (agenda) e G5 (origem por requisição); G6 a G10 pendentes | parcial |
+| `spike/` | gates G1 (SNAT), G2 (K2), G3 (K3), G4 (agenda), G5 (origem por requisição), G6 (zona/CPU/log) e G10 (7 testes de aceitação), com `run_spike.sh` (grava `REPORT.md`); G7 e G8 (camada física) rodam no WSL por `run_spike_wsl.sh`; G9 (calibração) pendente | parcial |
 | `net/` | namespace `gen` com veth, rotas e SNAT do S1 (`netns-setup.sh`, `netns-teardown.sh`), regra do firewall do Windows e testes | pronto |
 | `runner/` | execução retomável da matriz | pendente |
 | `env/` | instalação e verificação do ambiente | pronto |
@@ -120,6 +120,16 @@ Renderizar a configuração de uma corrida:
 ```bash
 TOKEN_SECRET=... bash nginx/render.sh k3 nginx/sample.params.env /tmp/run
 ```
+
+### Gates do spike (VM)
+
+`bash spike/run_spike.sh` grava `spike/REPORT.md` e só sai com código zero se G1–G6, G9 e G10 estiverem `PASS`. Um gate de shell precisa imprimir `PASS` e sair com código zero. G9 fica `PENDENTE` até existir; G7 e G8 aparecem como `WSL`.
+
+G6 e G10/T5 só atribuem o retorno da sentinela a expulsão se observarem `200 → 429 → 200`, com pelo menos 256 chaves distintas aceitas na zona de 32 KiB e em menos de 50 s (antes do refill de `1r/m`). G6 verifica a afinidade do Nginx à CPU0 e do alvo à CPU1, onde também roda o gerador. O uso médio do sistema, da CPU0 e da CPU1 deve ficar abaixo de `G6_SATURATION_PCT` (padrão: 90%).
+
+G6 mantém `limit_req_log_level` no padrão `error` para preservar a atribuição da recusa por zona (achado O2), mesmo ao medir o volume do `error_log`.
+
+G10/T7 compara K1 puro e K1 com `js_set` trivial com 500 respostas HTTP 200 completas por variante, sem tolerância a erros. O relatório traz o p95 e o tempo de CPU do worker do Nginx. As razões `njs/puro` são informativas: a pesquisa não estabelece um limite para o custo do njs.
 
 ### Camada física (WSL)
 
