@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sonda do testbed — camada física</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; }
+  table { border-collapse: collapse; }
+  th, td { padding: .25rem 1rem; border-bottom: 1px solid #ccc; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<h1>Sonda da camada física</h1>
+<p>Dispara <strong id="total"></strong> <code>fetch</code> para <code>/api</code> e conta as respostas.</p>
+<table>
+  <tr><th>Status</th><th>Contagem</th></tr>
+  <tr><td>200 (aceito)</td><td id="ok">0</td></tr>
+  <tr><td>429 (limitado)</td><td id="limitado">0</td></tr>
+  <tr><td>outros</td><td id="outros">0</td></tr>
+  <tr><td>concluídos</td><td id="concluidos">0</td></tr>
+</table>
+<p id="estado">Aguardando as respostas…</p>
+<script>
+const FETCHES = 40;
+const API = "/api";
+const contagem = { ok: 0, limitado: 0, outros: 0, concluidos: 0 };
+
+function mostra(id, valor) { document.getElementById(id).textContent = String(valor); }
+
+function resultado(status) {
+  if (status === 200) contagem.ok += 1;
+  else if (status === 429) contagem.limitado += 1;
+  else contagem.outros += 1;
+}
+
+function falha() { contagem.outros += 1; }
+
+function concluido() {
+  contagem.concluidos += 1;
+  mostra("ok", contagem.ok);
+  mostra("limitado", contagem.limitado);
+  mostra("outros", contagem.outros);
+  mostra("concluidos", contagem.concluidos);
+  if (contagem.concluidos === FETCHES) {
+    mostra("estado", "Concluído: " + contagem.ok + " aceitos, " + contagem.limitado + " limitados.");
+  }
+}
+
+mostra("total", FETCHES);
+for (let i = 0; i < FETCHES; i += 1) {
+  fetch(API + "?sonda=" + i, { cache: "no-store" })
+    .then((resposta) => resultado(resposta.status))
+    .catch(falha)
+    .finally(concluido);
+}
+</script>
+</body>
+</html>

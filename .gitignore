@@ -2,6 +2,7 @@ runs/
 results/
 *.log
 *.jsonl
+spike/REPORT_WSL.md
 .venv/
 __pycache__/
 .pytest_cache/

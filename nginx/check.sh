@@ -27,9 +27,17 @@ check_lan_listen() {
     echo "check.sh: HOST_LAN_IP sem PHYS=1 vazou para a config" >&2
     return 1
   fi
+  if grep -qF 'probe.html' "$dir/run.key.conf" || [[ -e $dir/probe.html ]]; then
+    echo "check.sh: sonda servida sem PHYS=1" >&2
+    return 1
+  fi
   PHYS=1 HOST_LAN_IP=$LOOPBACK_LAN_IP bash "$HERE/render.sh" k1 "$HERE/sample.params.env" "$dir"
   grep -qF "listen $LOOPBACK_LAN_IP:" "$dir/run.key.conf" ||
     { echo "check.sh: PHYS=1 não gerou listen na LAN" >&2; return 1; }
+  grep -qF 'location = /probe.html' "$dir/run.key.conf" ||
+    { echo "check.sh: PHYS=1 não gerou a rota da sonda" >&2; return 1; }
+  [[ -f $dir/probe.html ]] ||
+    { echo "check.sh: PHYS=1 não copiou probe.html para o diretório da corrida" >&2; return 1; }
   nginx_test k1-phys "$dir"
 }
 

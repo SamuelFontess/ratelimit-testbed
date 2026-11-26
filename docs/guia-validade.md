@@ -22,6 +22,8 @@ Nada é medido antes de G1 a G10 passarem (`testbed/spike/REPORT.md`).
 | G10 | Os 7 testes de aceitação de `pesquisa/unidade3/nginx-rate-limit.md` | Comportamento do Nginx diferente do documentado |
 | G11 | `cloudflared` saudável, `CF-Connecting-IP` restaurado (stretch, Fase B) | Fase B inválida |
 
+G7 e G8 executam no WSL do PC (`spike/run_spike_wsl.sh`), não na VM, e bloqueiam apenas a fase `real` (Req 8.2). A página `spike/probe.html` só é servida com `PHYS=1`, e o IP do host vem de `HOST_LAN_IP` (ambiente ou `calibration.env`), nunca fixo no código.
+
 Se o IPv6 sintético falhar (G5 ou G2 em v6), S2 vira modelo analítico, sem cabeçalho falso.
 
 ## Camada B — a medição está certa?
