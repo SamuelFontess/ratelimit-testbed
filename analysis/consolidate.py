@@ -16,6 +16,8 @@ DELAY_MODE = "delay"
 QUEUE_MODES = (DELAY_MODE, "nodelay")
 GROUPS = ("same_ip", "same_prefix", "control")
 OUTCOMES = frozenset({"ok", "fail_partial", "fail_total", "fail_refused"})
+KEYS = frozenset({"k1", "k2", "k3", "k3addr", "none"})
+MEDIUMS = frozenset({"virtual", "wifi", "cabo", "tailscale"})
 REFUSED = "fail_refused"
 SUCCESS = "ok"
 NUMERIC = (int, float)
@@ -209,9 +211,11 @@ def _meta(path):
         raise ValueError(f"{path}: warmup deve ser maior ou igual a zero, veio {meta['warmup']}")
     if meta["duration"] <= 0:
         raise ValueError(f"{path}: duration deve ser maior que zero, veio {meta['duration']}")
-    for name, allowed in (("status", RUN_STATUSES), ("queue_mode", QUEUE_MODES)):
+    for name, allowed in (("status", RUN_STATUSES), ("queue_mode", QUEUE_MODES), ("key", KEYS)):
         if meta[name] not in allowed:
             raise ValueError(f"{path}: campo {name!r} fora de {allowed}, veio {meta[name]!r}")
+    if "medium" in meta and meta["medium"] not in MEDIUMS:
+        raise ValueError(f"{path}: campo 'medium' fora de {MEDIUMS}, veio {meta['medium']!r}")
     if "cpu_pct" in meta and not _valid(meta["cpu_pct"], NUMERIC):
         raise ValueError(f"{path}: campo 'cpu_pct' deve ser numero, veio {meta['cpu_pct']!r}")
     return meta
@@ -219,7 +223,8 @@ def _meta(path):
 
 def consolidate(runs_dir):
     runs_dir = Path(runs_dir)
-    run_dirs = sorted(d for d in runs_dir.iterdir() if (d / META_FILE).is_file())
+    run_dirs = sorted(d for d in runs_dir.iterdir()
+                      if not d.name.startswith("_") and (d / META_FILE).is_file())
     metas = {run_dir: _meta(run_dir / META_FILE) for run_dir in run_dirs}
     done = {run_dir: meta for run_dir, meta in metas.items() if meta["status"] == DONE}
     baselines = {}
