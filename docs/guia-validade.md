@@ -53,15 +53,16 @@ Se o IPv6 sintético falhar (G5 ou G2 em v6), S2 vira modelo analítico, sem cab
 | Seeds | 5, pareadas por seed | Mesma agenda para todas as chaves |
 | Intervalo de confiança | 95%, diferença pareada por seed | Se cruza 0, não declaramos diferença |
 
-## Valores ainda a definir (calibração G9)
+## Valores de calibração G9
 
-`LAMBDA` (taxa legítima), `ATTACK_RATE` (taxa agregada de ataque), `E` (emissão de token), `F_COLOC` (fração de co-localização), `S3_IPS` (proposta ~2.000 IPs em ~250 `/24`), `RCLI`. Gravados em `testbed/calibration.env` e citados no artigo.
+`LAMBDA` (taxa legítima), `ATTACK_RATE` (taxa agregada de ataque), `E` (emissão de token), `F_COLOC` (fração de co-localização), `S3_IPS=1600` (200 `/24`, fixado por D21) e `RCLI` são gravados em `testbed/calibration.env` e citados no artigo.
 
 ## O que o artigo precisa declarar
 
 - O 429 como falha é extensão nossa; Mirkovic mede por requisitos de QoS.
 - Os limiares de 4 s e 60 s são de navegação humana em 2007; uma API tolera menos (daí a sensibilidade de 1–2 s).
 - A taxa por IP em S3 é **derivada**; nenhuma fonte a publica.
+- S3 usa 1.600 IPs (200 `/24`), não os ~2.000/250 da proposta: o `/16` sintético tem 256 grupos; 45 grupos são reservados para legítimos, restando 211 (até 1.688 IPs com 8 por grupo).
 - O gerador não reproduz TLS/JA4, CGNAT real, custo por GB, IPv6 residencial nem Rapid Reset.
 - A Fase B roda sob a proteção DDoS L7 da Cloudflare, sempre ligada; se agir, a corrida vira observação.
 - É um testbed isolado: o resultado é **comparativo** entre chaves, não o número da internet real.

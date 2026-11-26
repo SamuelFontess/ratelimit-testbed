@@ -85,13 +85,17 @@ def test_atomic_write_replaces_file_only_at_rename(tmp_path, monkeypatch):
 
     monkeypatch.setattr(g9.os, "replace", replace)
     g9.write_calibration(path, {
-        "LAMBDA": 100, "ATTACK_RATE": 2000, "S3_IPS": 2000,
+        "LAMBDA": 100, "ATTACK_RATE": 2000, "S3_IPS": 1600,
         "E": 1, "F_COLOC": 0.0, "RCLI": 2,
     })
     source, destination, before_rename = observed[0]
     assert before_rename == "old\n"
     assert source.parent == destination.parent == path.parent
-    assert path.read_text() == "LAMBDA=100\nATTACK_RATE=2000\nS3_IPS=2000\nE=1\nF_COLOC=0.0\nRCLI=2\n"
+    assert path.read_text() == "LAMBDA=100\nATTACK_RATE=2000\nS3_IPS=1600\nE=1\nF_COLOC=0.0\nRCLI=2\n"
+
+
+def test_s3_pool_size_matches_available_address_space():
+    assert g9.S3_IPS == 1600
 
 def test_consolidates_pair_after_both_runs(tmp_path, monkeypatch):
     calibration_path = tmp_path / "calibration.env"

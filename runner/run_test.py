@@ -15,7 +15,7 @@ import matrix
 import run as run_mod
 
 FAKE_CALIB = {
-    "LAMBDA": 100.0, "ATTACK_RATE": 200.0, "S3_IPS": 2000.0,
+    "LAMBDA": 100.0, "ATTACK_RATE": 200.0, "S3_IPS": 1600.0,
     "E": 10.0, "F_COLOC": 0.0, "RCLI": 5.0,
 }
 
@@ -544,6 +544,19 @@ def test_missing_calibration_reports_path(tmp_path):
         run_mod.read_calibration(path)
 
 
+@pytest.mark.parametrize("pool_size", (1600, 1688))
+def test_s3_pool_precheck_accepts_calibrated_size_and_exact_capacity(pool_size):
+    run_mod._check_s3_capacity(dict(FAKE_CALIB, S3_IPS=float(pool_size)))
+
+
+@pytest.mark.parametrize(("pool_size", "groups"), ((1689, 212), (2000, 250)))
+def test_s3_pool_precheck_rejects_capacity_overflow(pool_size, groups):
+    with pytest.raises(
+        run_mod.RunnerError, match=rf"S3_IPS={pool_size}.*{groups}.*211"
+    ):
+        run_mod._check_s3_capacity(dict(FAKE_CALIB, S3_IPS=float(pool_size)))
+
+
 def test_scan_done_does_not_accept_missing_meta(tmp_path):
     _, runs_dir, runner, _ = _fake_runner(tmp_path)
     run = matrix.Run("s1", "none", "c1", 1, 1, 1)
@@ -812,6 +825,20 @@ def _prepare_sensitivity_main(root, runner, monkeypatch):
     monkeypatch.setattr(run_mod, "read_report", lambda _: {gate: "PASS" for gate in run_mod.CORE_GATES})
     monkeypatch.setattr(run_mod, "read_calibration", lambda _: dict(FAKE_CALIB))
     monkeypatch.setattr(run_mod, "Runner", lambda *args, **kwargs: runner)
+
+
+def test_main_checks_s3_capacity_before_creating_runner(tmp_path, monkeypatch):
+    root, _, runner, _ = _fake_runner(tmp_path)
+    _prepare_sensitivity_main(root, runner, monkeypatch)
+    monkeypatch.setattr(
+        run_mod, "read_calibration", lambda _: dict(FAKE_CALIB, S3_IPS=2000)
+    )
+    monkeypatch.setattr(
+        run_mod, "Runner", lambda *args, **kwargs: pytest.fail("runner created")
+    )
+
+    with pytest.raises(run_mod.RunnerError, match=r"S3_IPS=2000.*250.*211"):
+        run_mod.main([])
 
 
 def test_sensitivity_phase_accepts_core_done_with_other_revision(tmp_path, monkeypatch):

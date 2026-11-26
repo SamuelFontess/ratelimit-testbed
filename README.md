@@ -24,7 +24,7 @@ A métrica de dano é o **pft** (*probability of failed transactions*), de Mirko
 |---|---|
 | **S1** | CGNAT: clientes legítimos atrás de um IPv4 compartilhado com origens do ataque (SNAT) |
 | **S2a** | rotação de endereços IPv6 dentro de um único `/64` |
-| **S3** | proxy residencial: ~2.000 IPs em ~250 `/24` |
+| **S3** | proxy residencial: 1.600 IPs em 200 `/24` (200 dos 211 grupos disponíveis no `/16` sintético) |
 
 Cada corrida roda em uma de quatro condições: **C1** sem limitador e sem ataque (dá o denominador do pft), **C2** sem limitador e com ataque (prova que o ataque machuca), **C3** com limitador e sem ataque (o dano colateral mínimo) e **C4** com limitador e com ataque.
 

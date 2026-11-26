@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ LISTEN_HOST_V4 = "10.77.255.1"
 LISTEN_HOST_V6 = "fd77:255::1"
 TOKEN_PATH = "/token"
 MEDIUM = "virtual"
+ATTACKER_POOL_PER_24 = 8
+ATTACKER_IPV4_PREFIX_GROUPS = 256
 
 DEFAULT_WARMUP_S = 30.0
 DEFAULT_DURATION_S = 120.0
@@ -114,6 +117,19 @@ def _client_24(scenario: str) -> int:
         return 0
     n = _legit_clients(scenario)
     return n - _control_count(n) - _colocate_count(n)
+
+
+def _check_s3_capacity(calib: dict) -> None:
+    required_groups = math.ceil(calib["S3_IPS"] / ATTACKER_POOL_PER_24)
+    skipped_groups = _client_24("s3")
+    capacity = ATTACKER_IPV4_PREFIX_GROUPS - skipped_groups
+    if required_groups > capacity:
+        raise RunnerError(
+            f"S3_IPS={calib['S3_IPS']:g} requer {required_groups} grupos /24; "
+            f"capacidade disponível em 10.66.0.0/16 é {capacity} "
+            f"após reservar {skipped_groups} /24 de clientes"
+        )
+
 
 def _start_at_margin_s(run: matrix.Run, calib: dict, margin_base: float) -> float:
     margin = margin_base
@@ -769,6 +785,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     calib = read_calibration(root / "calibration.env")
+    _check_s3_capacity(calib)
     runner = Runner(root, runs_dir=args.runs_dir, calib=calib)
     limit_rate = int(calib["LAMBDA"])
     if args.phase == matrix.PHASE_SENS:
