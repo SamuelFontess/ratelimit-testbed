@@ -53,6 +53,14 @@ NGINX_RESOURCE_FAILURES = (
 )
 
 CORE_GATES = ("G1", "G2", "G3", "G4", "G5", "G6", "G9", "G10")
+RUN_ARTIFACTS = (
+    "nginx.access.log",
+    "nginx.error.log",
+    "attacker.jsonl",
+    "legit.jsonl",
+    "meta.json",
+)
+
 GATE_IDS = tuple(f"G{i}" for i in range(1, 12))
 
 REQUIRED_CALIBRATION = ("LAMBDA", "ATTACK_RATE", "S3_IPS", "E", "F_COLOC", "RCLI")
@@ -110,8 +118,9 @@ def _client_24(scenario: str) -> int:
 def _start_at_margin_s(run: matrix.Run, calib: dict, margin_base: float) -> float:
     margin = margin_base
     if run.key in (matrix.K3, matrix.K3ADDR):
-        emit = max(float(int(calib["E"])), 1.0)
-        margin += _legit_clients(run.scenario) / emit + PREFETCH_BUFFER_S
+        clients = run.clients if run.clients is not None else _legit_clients(run.scenario)
+        emit = max(int(run.e if run.e is not None else calib["E"]), 1)
+        margin += clients / emit + PREFETCH_BUFFER_S
     return margin
 
 
@@ -301,7 +310,7 @@ def _render(runner: Runner, run: matrix.Run, run_dir: Path) -> None:
         "QUEUE_MODE": run.queue_mode,
         "R": str(run.rate),
         "BURST": str(run.burst),
-        "E": str(int(runner.calib["E"])),
+        "E": str(int(run.e if run.e is not None else runner.calib["E"])),
         "RCLI": str(int(runner.calib["RCLI"])),
         "EMIT_KEY": run.emit_key,
     }
@@ -334,9 +343,20 @@ def _code_fingerprint(runner: Runner) -> str:
 
 def _config_sha256(runner: Runner, run: matrix.Run) -> str:
     digest = hashlib.sha256()
+    run_params = {
+        name: getattr(run, name)
+        for name in ("scenario", "key", "cond", "rate", "burst", "seed", "queue_mode")
+    }
+    run_params["phase"] = run.phase
+    if run.phase != matrix.PHASE_CORE:
+        run_params.update({
+            name: getattr(run, name)
+            for name in ("clients", "e", "colocate_fraction")
+            if getattr(run, name) is not None
+        })
     config = {
         "calibration": runner.calib,
-        "run": run.__dict__,
+        "run": run_params,
         "warmup": runner.warmup_s,
         "duration": runner.duration_s,
         "margin": runner.margin_s,
@@ -363,9 +383,12 @@ def _schedule(runner: Runner, run: matrix.Run, run_dir: Path) -> Path:
     cmd = [
         sys.executable, str(runner.root / "gen" / "legit" / "schedule.py"),
         "--seed", str(run.seed), "--scenario", run.scenario, "--lam", str(runner.calib["LAMBDA"]),
-        "--clients", str(_legit_clients(run.scenario)), "--dur", str(runner.warmup_s + runner.duration_s),
+        "--clients", str(run.clients if run.clients is not None else _legit_clients(run.scenario)),
+        "--dur", str(runner.warmup_s + runner.duration_s),
         "--out", str(schedule_path), "--control-fraction", str(matrix.CONTROL_FRACTION),
-        "--colocate-fraction", str(matrix.COLOCATE_FRACTION),
+        "--colocate-fraction", str(
+            run.colocate_fraction if run.colocate_fraction is not None else matrix.COLOCATE_FRACTION
+        ),
     ]
     _run(cmd)
     return schedule_path
@@ -515,7 +538,7 @@ def _write_meta(runner: Runner, run: matrix.Run, run_dir: Path, status: str, err
             "rate_multiplier": run.rate / base_rate if run.cond in ("c3", "c4") and base_rate else None,
             "emit_key": run.emit_key,
             "token_mode": "valid-reuse" if run.key in (matrix.K3, matrix.K3ADDR) else "none",
-            "legit_clients": _legit_clients(run.scenario),
+            "legit_clients": run.clients if run.clients is not None else _legit_clients(run.scenario),
             "client_24": _client_24(run.scenario),
             "start_at_margin_s": round(_start_at_margin_s(run, runner.calib, runner.margin_s), 3),
         },
@@ -523,6 +546,16 @@ def _write_meta(runner: Runner, run: matrix.Run, run_dir: Path, status: str, err
         "config_sha256": config_sha256,
         "medium": MEDIUM, "started_at": started_at, "ended_at": ended_at, "status": status,
     }
+    if run.phase == matrix.PHASE_SENS:
+        meta["phase"] = run.phase
+        meta["params"].update({
+            "emit_rate": int(run.e if run.e is not None else runner.calib["E"]),
+            "f_coloc": (
+                run.colocate_fraction
+                if run.colocate_fraction is not None
+                else matrix.COLOCATE_FRACTION
+            ),
+        })
     if error is not None:
         meta["error"] = error
     if prefetch_failures:
@@ -651,11 +684,12 @@ def _preserve_stale_attempts(runs_dir: Path, runner: Runner) -> None:
             _archive_attempt(runs_dir, meta_path.parent)
 
 
-def scan_done(runs_dir: Path, runner: Runner) -> set[str]:
+def scan_done(runs_dir: Path, runner: Runner, runs: list[matrix.Run] | None = None) -> set[str]:
     done = set()
     if not runs_dir.is_dir():
         return done
-    expected = {run.cname(): run for run in matrix.enumerate_core(int(runner.calib["LAMBDA"]))}
+    expected_runs = runs if runs is not None else matrix.enumerate_core(int(runner.calib["LAMBDA"]))
+    expected = {run.cname(): run for run in expected_runs}
     for meta_path in runs_dir.glob("*/meta.json"):
         if meta_path.parent.name.startswith("_"):
             continue
@@ -669,16 +703,55 @@ def scan_done(runs_dir: Path, runner: Runner) -> set[str]:
         if meta.get("config_sha256") != _config_sha256(runner, run):
             continue
         run_dir = meta_path.parent
-        if all((run_dir / name).is_file() for name in
-               ("nginx.access.log", "nginx.error.log", "attacker.jsonl", "legit.jsonl", "meta.json")):
+        if all((run_dir / name).is_file() for name in RUN_ARTIFACTS):
             done.add(run_dir.name)
     return done
+
+
+def _scan_core_done(
+    runs_dir: Path, runs: list[matrix.Run]
+) -> tuple[set[str], str | None]:
+    done = set()
+    error = None
+    for run in runs:
+        cname = run.cname()
+        run_dir = runs_dir / cname
+        if not run_dir.is_dir():
+            if error is None:
+                error = f"{cname}: corrida ausente"
+            continue
+        meta_path = run_dir / "meta.json"
+        if not meta_path.is_file():
+            if error is None:
+                error = f"{cname}: artefato ausente meta.json"
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if error is None:
+                error = f"{cname}: meta.json inválido"
+            continue
+        if meta.get("status") != "done":
+            if error is None:
+                error = f"{cname}: status {meta.get('status')}"
+            continue
+        complete = True
+        for artifact in RUN_ARTIFACTS[:-1]:
+            if not (run_dir / artifact).is_file():
+                if error is None:
+                    error = f"{cname}: artefato ausente {artifact}"
+                complete = False
+                break
+        if complete:
+            done.add(cname)
+    return done, error
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="run.py")
     parser.add_argument("--phase", default="core")
     parser.add_argument("--runs-dir", type=Path, default=None)
+    parser.add_argument("--core-runs-dir", type=Path, default=None)
     args = parser.parse_args(argv)
     if args.phase not in ("core", "sens"):
         raise RunnerError(f"fase {args.phase!r} não é executada pelo runner")
@@ -695,17 +768,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"runner: gates ausentes/FAIL em REPORT.md: {', '.join(missing)}", file=sys.stderr)
         return 2
 
-    if args.phase == "sens":
-        print("runner: sensibilidades não implementadas nesta tarefa", file=sys.stderr)
-        return 2
-
     calib = read_calibration(root / "calibration.env")
     runner = Runner(root, runs_dir=args.runs_dir, calib=calib)
     limit_rate = int(calib["LAMBDA"])
+    if args.phase == matrix.PHASE_SENS:
+        core_runs = matrix.enumerate_core(limit_rate)
+        core_runs_dir = args.core_runs_dir if args.core_runs_dir is not None else runner.runs_dir
+        core_done, core_error = _scan_core_done(core_runs_dir, core_runs)
+        if core_error is not None:
+            print(
+                f"runner: sensibilidades bloqueadas; núcleo incompleto "
+                f"({len(core_done)}/{len(core_runs)} done): {core_error}",
+                file=sys.stderr,
+            )
+            return 2
+        runs = matrix.enumerate_sens(limit_rate, int(calib["E"]))
+        done = scan_done(runner.runs_dir, runner, runs)
+        todo = [run for run in runs if run.cname() not in done]
+    else:
+        runs = matrix.enumerate_core(limit_rate)
+        _preserve_stale_attempts(runner.runs_dir, runner)
+        done = scan_done(runner.runs_dir, runner, runs)
+        todo = [run for run in runs if run.cname() not in done]
     runner.build()
-    _preserve_stale_attempts(runner.runs_dir, runner)
-    done = scan_done(runner.runs_dir, runner)
-    todo = matrix.pending(done, limit_rate)
     failed = 0
     for run in todo:
         status = run_one(run, runner)
