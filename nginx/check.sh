@@ -17,6 +17,8 @@ check_key() {
   local tmpl=$1 key
   key=$(basename "$tmpl" .conf.tmpl)
   bash "$HERE/render.sh" "$key" "$HERE/sample.params.env" "$TMP/$key"
+  grep -qF 'worker_connections 262144;' "$TMP/$key/nginx.conf" ||
+    { echo "check.sh: WORKER_CONNECTIONS fora do contrato em $key" >&2; return 1; }
   nginx_test "$key" "$TMP/$key"
 }
 
@@ -41,12 +43,23 @@ check_lan_listen() {
   nginx_test k1-phys "$dir"
 }
 
+check_worker_rlimit() {
+  local dir=$TMP/rlimit params=$TMP/rlimit.params.env
+  cp "$HERE/sample.params.env" "$params"
+  printf '\nWORKER_CONNECTIONS=128\n' >>"$params"
+  bash "$HERE/render.sh" k1 "$params" "$dir"
+  grep -qF 'worker_rlimit_nofile 1280;' "$dir/nginx.conf" ||
+    { echo "check.sh: limite de descritores não deriva de WORKER_CONNECTIONS" >&2; return 1; }
+  nginx_test rlimit "$dir"
+}
+
 main() {
   local tmpl
   for tmpl in "$HERE"/keys/*.conf.tmpl; do
     check_key "$tmpl"
   done
   check_lan_listen
+  check_worker_rlimit
 }
 
 main

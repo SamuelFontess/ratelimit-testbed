@@ -54,8 +54,8 @@ O Nginx roda **uma chave por corrida** e é reiniciado a cada corrida (o estado 
 
 | Diretório | Conteúdo | Estado |
 |---|---|---|
-| `target/` | alvo Go: `GET /api` (200, `ok`) e `GET /heavy?ms=N` | pronto |
-| `nginx/` | config por chave, `render.sh` (uma chave por corrida), njs do token K3, testes | pronto |
+| `target/` | alvo Go: `GET /api` (200, `ok`) e `GET /heavy?ms=N`; o Runner limita a 64 handlers concorrentes num pool FIFO comum | pronto |
+| `nginx/` | config por chave, `render.sh` (uma chave por corrida), `worker_rlimit_nofile = 2 × WORKER_CONNECTIONS + 1024`, njs do token K3, testes | pronto |
 | `gen/attacker/` | gerador de carga com IP de origem por requisição, formas de onda, modos de token | pronto |
 | `gen/legit/` | agenda de chegadas por seed e cliente open-loop | pronto |
 | `analysis/` | consolidação: pft (total, por grupo, limiares de 1 s e 2 s), contenção, goodput, p95/p99 e `late_events` em `results.csv`; IC pareado (t de Student), significância, fronteira de Pareto; `outputs.py` gera figuras de Pareto e tabelas LaTeX do artigo | pronto |
@@ -73,6 +73,7 @@ O Nginx roda **uma chave por corrida** e é reiniciado a cada corrida (o estado 
 - **C-CLI:** flags idênticas nos dois geradores: `--seed --scenario --target --duration --warmup --rate --schedule --out --start-at`. Saída JSONL com `t_start`, `t_end`, `status` e `outcome ∈ {ok, fail_partial, fail_total, fail_refused}`.
 - **Tempo zero comum:** `--start-at <unix_ms>` é o instante absoluto em que atacante e legítimo começam. Os `t_start` saem em segundos desde ele.
 - **Token K3:** `base64url(cid).base64url(exp).base64url(HMAC-SHA256)`, validade de 300 s. Emissão em `GET /token?cid=<cid>`, uso no header `X-Token`. Sem token, token adulterado ou expirado dá 401 **antes** de qualquer `limit_req`. O segredo vem de `TOKEN_SECRET`, nunca de arquivo versionado.
+- **Alvo Go:** o Runner passa `--max-inflight 64` ao alvo; `/api` e `/heavy` dividem o pool FIFO. O binário sem a flag mantém o padrão `0` (ilimitado).
 - **Rede sintética (C-NET):** veth `10.77.255.0/30`, prefixos do atacante `10.66.0.0/16` e `fd12:3456:789a::/48`, prefixos de controle `10.67.0.0/16` e `fd12:3456:789b::/48`, SNAT só no S1.
 - **Classificação de desfecho:** o `outcome` do atacante mede acesso concedido × contido; o do legítimo alimenta o pft. Não são comparáveis entre si.
 - **Métricas do consolidador:** a janela do ataque é `[warmup, warmup + duration)`; o pft casa C1 e Cx por (`cid`, ordem) e conta só transações sobrepostas à janela; contenção, goodput, p95/p99 e `late_events` têm a definição em `CONTRACTS.md`. Sem o C1 pareado, a linha sai com `computable = false` e o pft vazio.
@@ -106,7 +107,7 @@ O gate rápido roda: varredura de segredos, sintaxe de shell, `go vet` e `go tes
 
 ### Runner da matriz
 
-`runner/run.py` executa a matriz do núcleo de forma retomável, uma corrida por vez, recusando-se a rodar sem os gates do núcleo (`G1`–`G6`, `G9`, `G10`) em `PASS` no `spike/REPORT.md` e sem `calibration.env`. Cada corrida: netns (`gen`) → `render.sh` → Nginx próprio (reiniciado, `daemon off`) → alvo → agenda + geradores sincronizados por `--start-at` → coleta dos 5 artefatos do C-NAME → `meta.json` → teardown em `finally`. C1/C3 gravam `attacker.jsonl` vazio. O prefetch legítimo pode seguir sem token; a contagem fica em `meta.json`. Erro de ambiente aborta com código ≠ 0 e nunca vira dado.
+`runner/run.py` executa a matriz do núcleo de forma retomável, uma corrida por vez, recusando-se a rodar sem os gates do núcleo (`G1`–`G6`, `G9`, `G10`) em `PASS` no `spike/REPORT.md` e sem `calibration.env`. Cada corrida: netns (`gen`) → `render.sh` → Nginx próprio (reiniciado, `daemon off`) → alvo Go com `--max-inflight 64` → agenda + geradores sincronizados por `--start-at` → coleta dos 5 artefatos do C-NAME → `meta.json` → teardown em `finally`. C1/C3 gravam `attacker.jsonl` vazio. O prefetch legítimo pode seguir sem token; a contagem fica em `meta.json`. Erro de ambiente aborta com código ≠ 0 e nunca vira dado. O Runner inicia cada processo em um grupo próprio, encerra o grupo no `finally` e invalida corridas com falhas de descritores/conexões registradas em `nginx.error.log`.
 
 ```bash
 python runner/run.py --phase core --runs-dir runs/
