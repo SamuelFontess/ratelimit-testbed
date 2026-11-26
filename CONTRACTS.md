@@ -56,7 +56,7 @@ Flags idênticas em atacante e legítimo:
 | `group` | enum | `same_ip`, `same_prefix`, `control` (só no legítimo) |
 | `t_plan`, `late_ms` | float | só no legítimo |
 
-**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium, started_at, ended_at, status: done|failed, error?, cpu_pct?, zone_states?}`.
+**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium (wifi|cabo|tailscale), started_at, ended_at, status: done|failed, error?, cpu_pct?, zone_states?}`.
 `status: done` exige os 5 artefatos do C-NAME. `warmup` e `duration` (s, no nível do objeto) definem a janela do ataque; `cpu_pct` e `zone_states` são opcionais (ver "Métricas do consolidador").
 
 **`calibration.env`**: `LAMBDA`, `ATTACK_RATE`, `S3_IPS`, `E`, `F_COLOC`, `RCLI`, `HOST_LAN_IP` (opcional).
@@ -88,6 +88,7 @@ Definições vigentes desde 2026-11-25 (ver "Mudança de contrato"). `analysis/c
 - Namespace `gen`; veth `veth-h` (namespace raiz) ↔ `veth-g` (namespace `gen`).
 - IPv4 do veth: `10.77.255.1/30` (raiz) e `10.77.255.2/30` (`gen`). IPv6 do veth: `fd77:255::1/126` (raiz) e `fd77:255::2/126` (`gen`).
 - Nginx escuta em `LISTEN_HOST=10.77.255.1` e, para origens IPv6, em `LISTEN6_HOST=fd77:255::1`, nas portas `8081` (k1), `8082` (k2) e `8083` (k3). Testes automatizados usam portas ≥ 18000.
+- Camada física: só com `PHYS=1` o render acrescenta `listen $HOST_LAN_IP:<porta>` e, no K1, serve `/probe.html` (40 `fetch` em `/api`); `HOST_LAN_IP` vem do ambiente ou de `calibration.env`, nunca fixo. As portas `8081`–`8083` são as liberadas no firewall do Windows (Req 12.3).
 - Alvo em `127.0.0.1:8080` (upstream do Nginx; não é alcançável de `gen`).
 - Prefixos de origem, com rota local e `IP_FREEBIND` em `gen`: atacante e legítimos sob ataque `10.66.0.0/16` e `fd12:3456:789a::/48`; Grupo_Controle `10.67.0.0/16` e `fd12:3456:789b::/48`, nunca usados pelo atacante.
 - Em S1, o SNAT acontece no `postrouting` do namespace `gen` (saída por `veth-g`) e reescreve só `10.66.0.0/16` para `10.77.255.2`; `10.67.0.0/16` não sofre SNAT. Tabela `nft` dedicada `testbed_nat`, nunca as tabelas do sistema (`ip nat` já existe e pertence a outro serviço).
@@ -231,3 +232,4 @@ Qualquer alteração depois do congelamento é registrada neste arquivo, com dat
 | 2026-11-25 | C-NET | Quando a cadeia `INPUT` fecha o resto, o setup insere a regra que aceita a `veth-h` (comentário `testbed-veth-h`) e o teardown remove só ela; é a única alteração de tabela do sistema feita pelos scripts | rede (T7), gates G1 e G5, README |
 | 2026-11-25 | C-NET/G1 | O zero absoluto de descarte de conntrack no G1 virou tolerância de 0,01% sobre `drop+insert_failed` das conexões na janela (`G1_CT_LOSS_MAX_FRACTION`, padrão 0,0001); `early_drop` e `EADDRNOTAVAIL` continuam zero. Motivo: 2 de 4 corridas na VM com `drop+1`/`insert_failed+1` em ~120 mil conexões (colisão rara de tupla do NAT), ~0,001% das transações, abaixo da resolução de 1% do pft | gates G1 e G5, README, guia de validade |
 | 2026-11-25 | `meta.json`, `results.csv` | Seção "Métricas do consolidador" acrescentada: janela `[warmup, warmup + duration)`, regra de sobreposição, casamento por (`scenario`, `seed`) e (`cid`, ordem), falha por `outcome` ou limiar, contenção, goodput, p95/p99, `late_events`; `meta.json` passa a exigir `warmup` e `duration` e aceita `cpu_pct` e `zone_states`; `results.csv` ganha `run`, `pft_threshold_1s` e `pft_threshold_2s` | consolidador (`analysis/consolidate.py`), runner (a gravar os campos) |
+| 2026-11-25 | C-NET (camada física) | Com `PHYS=1`, o render acrescenta o listener em `HOST_LAN_IP` e serve `/probe.html` no K1; `HOST_LAN_IP` vem do ambiente ou de `calibration.env`. `spike/run_spike_wsl.sh --medium wifi|cabo|tailscale` executa G7 e G8 no WSL e grava `spike/REPORT_WSL.md` (gerado, fora do git); o valor segue o vocabulário de `meta.json.medium` (Req 12.5) | spike (G7/G8), runner (`medium`), README, guia de validade |

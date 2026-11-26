@@ -9,7 +9,7 @@ readonly SUBST_VARS=(
   UPSTREAM_NAME UPSTREAM_ADDR UPSTREAM_KEEPALIVE
   LISTEN_HOST LISTEN6_LINE LAN_LISTEN_LINE PORT
   ZONE_SIZE R BURST QUEUE_FLAG
-  E RCLI EMIT_KEY_VAR
+  E RCLI EMIT_KEY_VAR PROBE_LOCATION
 )
 
 fail() { echo "render.sh: $*" >&2; exit 1; }
@@ -45,9 +45,15 @@ derive_lines() {
   LISTEN6_LINE=
   [[ -z $LISTEN6_HOST ]] || LISTEN6_LINE="listen [$LISTEN6_HOST]:$PORT;"
   LAN_LISTEN_LINE=
+  PROBE_LOCATION=
   if [[ ${PHYS-} == 1 ]]; then
     [[ -n ${HOST_LAN_IP-} ]] || fail "PHYS=1 exige HOST_LAN_IP"
     LAN_LISTEN_LINE="listen $HOST_LAN_IP:$PORT;"
+    if [[ $KEY == k1 ]]; then
+      PROBE_LOCATION="    location = /probe.html {
+        root $RUN_DIR;
+    }"
+    fi
   fi
   case $QUEUE_MODE in
     nodelay) QUEUE_FLAG=nodelay ;;
@@ -76,6 +82,10 @@ render() {
 copy_support_files() {
   if [[ $KEY == k2 || $KEY == k3 ]]; then cp "$HERE/maps/k2_prefix.conf" "$RUN_DIR/k2_prefix.conf"; fi
   if [[ $KEY == k3 ]]; then cp "$HERE/token/token.js" "$RUN_DIR/token.js"; fi
+  if [[ $KEY == k1 && ${PHYS-} == 1 ]]; then
+    [[ -f $HERE/../spike/probe.html ]] || fail "página da sonda ausente: $HERE/../spike/probe.html"
+    cp "$HERE/../spike/probe.html" "$RUN_DIR/probe.html"
+  fi
 }
 
 main() {

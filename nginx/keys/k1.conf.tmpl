@@ -5,7 +5,7 @@ server {
     listen ${LISTEN_HOST}:${PORT};
     ${LISTEN6_LINE}
     ${LAN_LISTEN_LINE}
-
+${PROBE_LOCATION}
     location / {
         set $testbed_key $remote_addr;
         limit_req zone=k1 burst=${BURST} ${QUEUE_FLAG};

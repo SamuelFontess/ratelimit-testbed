@@ -113,6 +113,16 @@ Renderizar a configuração de uma corrida:
 TOKEN_SECRET=... bash nginx/render.sh k3 nginx/sample.params.env /tmp/run
 ```
 
+### Camada física (WSL)
+
+G7 e G8 rodam no WSL do PC, não na VM, e bloqueiam apenas a fase `real` (Req 8.2):
+
+```bash
+bash spike/run_spike_wsl.sh --medium wifi   # segura /tmp/testbed-wsl.lock e grava spike/REPORT_WSL.md
+```
+
+O script sobe o Nginx com `PHYS=1` no veth e em `HOST_LAN_IP` (variável de ambiente ou `calibration.env`, nunca fixo) nas portas 8081 a 8083 e imprime as URLs para o aparelho físico e para o projetor. A página `spike/probe.html` (40 `fetch` em `/api`, com contagem de 200 e 429) só é servida com `PHYS=1`; sem `PHYS`, a rota e o listener da LAN não existem. Rode `net/fw-windows.ps1` como administrador antes, para a LAN alcançar o WSL. `spike/REPORT_WSL.md` é gerado e não versionado.
+
 ## Como sabemos que um teste é legítimo
 
 Três camadas, resumidas em [`docs/guia-validade.md`](docs/guia-validade.md): **A** o ambiente é confiável (gates G1 a G10 antes de qualquer medição), **B** a medição está certa (pft de Mirkovic, legítimo open-loop, reinício do Nginx a cada corrida, seed gravada) e **C** a comparação é justa (quatro condições, teto do K3 idêntico ao do K2, orçamento de token fixo, grupo controle, 5 seeds pareadas). Se uma camada falha, o resultado não vale.
