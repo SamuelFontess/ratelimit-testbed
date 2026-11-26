@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import re
 
@@ -339,6 +340,27 @@ def test_command_line_writes_results_and_missing_c1_leaves_pft_empty(tmp_path):
     assert all(row[column] == "" for column in PFT_COLUMNS)
 
 
+def test_command_line_accepts_core_and_sensitivity_directories(tmp_path):
+    core_dir = tmp_path / "runs-core"
+    sens_dir = tmp_path / "runs-sens"
+    core_dir.mkdir()
+    sens_dir.mkdir()
+    write_run(core_dir, "core-c1", meta(cond="c1", key="none"), [tx(0, 12.0)])
+    write_run(
+        sens_dir, "sens-c4", meta(phase="sens"), [tx(0, 12.0, outcome="fail_refused", status=429)]
+    )
+    out = tmp_path / "results.csv"
+
+    main([str(core_dir), str(sens_dir), "--out", str(out)])
+
+    rows = {row["run"]: row for row in read_csv(out)}
+    assert set(rows) == {"core-c1", "sens-c4"}
+    row = rows["sens-c4"]
+    assert row["run"] == "sens-c4"
+    assert row["computable"] == "True"
+    assert float(row["pft"]) == 1.0
+
+
 def test_missing_runs_directory_is_an_error(tmp_path):
     with pytest.raises(FileNotFoundError):
         consolidate(tmp_path / "nao_existe")
@@ -487,7 +509,7 @@ def test_two_c1_for_the_same_scenario_and_seed_is_an_error(tmp_path):
     write_run(tmp_path, "c1_nodelay", meta(cond="c1", key="none"), [tx(0, 12.0)])
     write_run(tmp_path, "c1_delay", meta(cond="c1", key="none", queue_mode="delay"), [tx(0, 12.0)])
 
-    with pytest.raises(ValueError, match="mais de um C1 para cenario s1 seed 7"):
+    with pytest.raises(ValueError, match="mais de um C1 pareado para cenario s1 seed 7 N=50 f=0"):
         consolidate(tmp_path)
 
 
@@ -497,3 +519,101 @@ def test_zone_states_out_of_range_are_rejected(tmp_path):
 
     with pytest.raises(ValueError, match=re.escape(expected)):
         consolidate(tmp_path)
+
+
+def test_multi_directory_sensitivities_pair_by_clients_and_colocation(tmp_path):
+    core_dir = tmp_path / "runs-core"
+    sens_dir = tmp_path / "runs-sens"
+    core_dir.mkdir()
+    sens_dir.mkdir()
+
+    pairs = (
+        ("core-c1", core_dir, meta(cond="c1", key="none", rate=1, burst=1), 0, 12.0),
+        ("sens-n5-c1", sens_dir, meta(cond="c1", key="none", rate=1, burst=1,
+                                       phase="sens", params={"legit_clients": 5, "f_coloc": 0.0}), 5, 13.0),
+        ("sens-n200-c1", sens_dir, meta(cond="c1", key="none", rate=1, burst=1,
+                                          phase="sens", params={"legit_clients": 200, "f_coloc": 0.0}), 200, 14.0),
+        ("sens-s3-f-c1", sens_dir, meta(scenario="s3", cond="c1", key="none", rate=1, burst=1,
+                                          phase="sens", params={"legit_clients": 50, "f_coloc": 0.04}), 40, 15.0),
+        ("sens-s3-f-c2", sens_dir, meta(scenario="s3", cond="c2", key="none", rate=1, burst=1,
+                                          phase="sens", params={"legit_clients": 50, "f_coloc": 0.04}), 40, 15.0),
+    )
+    for name, root, run_meta, cid, t_plan in pairs:
+        write_run(root, name, run_meta, [tx(cid, t_plan)])
+
+    comparisons = (
+        ("sens-n5-c3", "s1", "k3", 5, 0.0, 5, 13.0),
+        ("sens-n200-c3", "s1", "k3", 200, 0.0, 200, 14.0),
+        ("sens-e-c3", "s1", "k3", 50, 0.0, 0, 12.0),
+        ("sens-s3-addr-c3", "s3", "k3addr", 50, 0.04, 40, 15.0),
+    )
+    for name, scenario, key, clients, f_coloc, cid, t_plan in comparisons:
+        run_meta = meta(
+            scenario=scenario, key=key, cond="c3", phase="sens",
+            params={"legit_clients": clients, "f_coloc": f_coloc},
+        )
+        write_run(sens_dir, name, run_meta, [tx(cid, t_plan)])
+
+    rows = {row["run"]: row for row in consolidate([sens_dir, core_dir])}
+
+    assert all(rows[name]["computable"] for name, *_ in comparisons)
+    assert all(rows[name]["pft"] == 0 for name, *_ in comparisons)
+
+
+def test_sensitivity_without_matching_baseline_is_an_error(tmp_path):
+    core_dir = tmp_path / "runs-core"
+    sens_dir = tmp_path / "runs-sens"
+    core_dir.mkdir()
+    sens_dir.mkdir()
+    write_run(
+        sens_dir,
+        "sens__s1__k3__c3__r100__burst100__seed1__nodelay__n5__f0",
+        meta(cond="c3", key="k3", phase="sens", params={"legit_clients": 5, "f_coloc": 0.0}),
+        [tx(5, 13.0)],
+    )
+
+    with pytest.raises(ValueError, match="C1 pareado ausente.*N=5.*f=0"):
+        consolidate([sens_dir, core_dir])
+
+
+def test_repeated_cname_across_run_directories_is_an_error(tmp_path):
+    core_dir = tmp_path / "runs-core"
+    sens_dir = tmp_path / "runs-sens"
+    core_dir.mkdir()
+    sens_dir.mkdir()
+    name = "s1__none__c1__r1__burst1__seed1__nodelay"
+    write_run(core_dir, name, meta(cond="c1", key="none", rate=1, burst=1))
+    write_run(sens_dir, name, meta(cond="c1", key="none", rate=1, burst=1))
+
+    with pytest.raises(ValueError, match="C-NAME repetido"):
+        consolidate([core_dir, sens_dir])
+
+
+def test_core_consolidation_bytes_are_identical_with_an_empty_input_directory(tmp_path):
+    core_dir = tmp_path / "runs-core"
+    empty_dir = tmp_path / "runs-empty"
+    core_dir.mkdir()
+    empty_dir.mkdir()
+    write_run(
+        core_dir,
+        "s1__none__c1__r1__burst1__seed1__nodelay",
+        meta(cond="c1", key="none", rate=1, burst=1),
+        [tx(0, 12.0)],
+    )
+    write_run(
+        core_dir,
+        "s1__k3__c3__r100__burst100__seed1__nodelay",
+        meta(),
+        [tx(0, 12.0)],
+    )
+    one_dir = tmp_path / "one.csv"
+    two_dirs = tmp_path / "two.csv"
+
+    write_results(consolidate(core_dir), one_dir)
+    write_results(consolidate([empty_dir, core_dir]), two_dirs)
+
+    core_only = one_dir.read_bytes()
+    assert core_only == two_dirs.read_bytes()
+    assert hashlib.sha256(core_only).hexdigest() == (
+        "bb6e74897fe63330cc71364115b9a99b3f0d63f5b69fa6753fddb279cd8a7ed8"
+    )

@@ -11,9 +11,13 @@ K3ADDR = "k3addr"
 NONE = "none"
 
 QUEUE_NODELAY = "nodelay"
+QUEUE_DELAY = "delay"
 PHASE_CORE = "core"
+PHASE_SENS = "sens"
 
 RATE_MULTIPLIERS = (1, 2, 4)
+SENSITIVITY_E_MULTIPLIERS = (2, 4)
+SENSITIVITY_F_S3 = 0.04
 
 LEGIT_CLIENTS = {"s1": 50, "s2a": 50, "s3": 50}
 CONTROL_FRACTION = 0.1
@@ -33,6 +37,9 @@ class Run:
     seed: int
     queue_mode: str = QUEUE_NODELAY
     phase: str = PHASE_CORE
+    clients: int | None = None
+    e: int | None = None
+    colocate_fraction: float | None = None
 
     @property
     def render_key(self) -> str:
@@ -45,10 +52,20 @@ class Run:
         return "addr" if self.key == K3ADDR else "prefix"
 
     def cname(self) -> str:
-        return (
+        name = (
             f"{self.scenario}__{self.key}__{self.cond}__r{self.rate}"
             f"__burst{self.burst}__seed{self.seed}__{self.queue_mode}"
         )
+        if self.phase == PHASE_SENS:
+            extras = []
+            if self.clients is not None:
+                extras.append(f"n{self.clients}")
+            if self.e is not None:
+                extras.append(f"e{self.e}")
+            if self.colocate_fraction is not None:
+                extras.append(f"f{self.colocate_fraction:g}")
+            return f"sens__{name}" + (f"__{'__'.join(extras)}" if extras else "")
+        return name
 
 
 def _key_rate_points(scenario: str, key: str):
@@ -80,6 +97,51 @@ def enumerate_core(limit_rate: int) -> list[Run]:
         for seed in wave:
             for scenario in SCENARIOS:
                 runs.extend(_scenario_runs(scenario, seed, limit_rate))
+    return runs
+
+
+def enumerate_sens(limit_rate: int, base_e: int = 1) -> list[Run]:
+    runs = []
+    for wave in SEED_WAVES:
+        for seed in wave:
+            for cond in ("c1", "c2", "c3", "c4"):
+                key = NONE if cond in ("c1", "c2") else K3
+                queue_mode = QUEUE_DELAY if seed == 1 and cond == "c4" else QUEUE_NODELAY
+                rate = limit_rate if key != NONE else 1
+                runs.append(Run(
+                    "s1", key, cond, rate, rate, seed, queue_mode, PHASE_SENS,
+                    5, None, 0.0,
+                ))
+    for seed in SEEDS:
+        for extra_e in (base_e * multiplier for multiplier in SENSITIVITY_E_MULTIPLIERS):
+            for cond in ("c3", "c4"):
+                runs.append(Run(
+                    "s1", K3, cond, limit_rate, limit_rate, seed,
+                    phase=PHASE_SENS, e=extra_e,
+                ))
+    for seed in SEEDS:
+        runs.extend((
+            Run("s1", NONE, "c1", 1, 1, seed, phase=PHASE_SENS, clients=200),
+            Run("s1", NONE, "c2", 1, 1, seed, phase=PHASE_SENS, clients=200),
+        ))
+        for key, multipliers in ((K3, RATE_MULTIPLIERS), (K1, (1,))):
+            for mult in multipliers:
+                for cond in ("c3", "c4"):
+                    runs.append(Run(
+                        "s1", key, cond, limit_rate * mult, limit_rate * mult, seed,
+                        phase=PHASE_SENS, clients=200,
+                    ))
+    for seed in SEEDS:
+        for cond in ("c1", "c2"):
+            runs.append(Run(
+                "s3", NONE, cond, 1, 1, seed, phase=PHASE_SENS, clients=50,
+                colocate_fraction=SENSITIVITY_F_S3,
+            ))
+        for cond in ("c3", "c4"):
+            runs.append(Run(
+                "s3", K3ADDR, cond, limit_rate, limit_rate, seed,
+                phase=PHASE_SENS, clients=50, colocate_fraction=SENSITIVITY_F_S3,
+            ))
     return runs
 
 

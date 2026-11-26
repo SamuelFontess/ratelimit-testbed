@@ -1,5 +1,6 @@
-from hypothesis import given, settings
-from hypothesis import strategies as st
+import hashlib
+
+from hypothesis import given, settings, strategies as st
 
 import matrix
 
@@ -92,3 +93,64 @@ def test_pending_accepts_cnames():
     done_names = {r.cname() for r in runs if r.seed == 1}
     todo = matrix.pending(done_names, 100)
     assert {r.cname() for r in todo} == {r.cname() for r in runs if r.seed != 1}
+
+
+def test_core_names_remain_unchanged():
+    names = [run.cname() for run in matrix.enumerate_core(100)]
+    assert len(names) == 210
+    assert hashlib.sha256(("\n".join(names) + "\n").encode()).hexdigest() == (
+        "110b141e32f33e5a6a5ecd27a0f442f78f4046da582ff4977b51cebe421166af"
+    )
+
+
+def test_sensitivity_blocks_total_110_and_do_not_overlap_core():
+    core = matrix.enumerate_core(100)
+    sens = matrix.enumerate_sens(100, 10)
+    assert len(sens) == 110
+    assert len({run.cname() for run in sens}) == 110
+    assert not ({run.cname() for run in sens} & {run.cname() for run in core})
+    assert all(run.cname().startswith("sens__") for run in sens)
+    assert all(f"__{run.queue_mode}" in run.cname() for run in sens)
+
+    n5 = [run for run in sens if run.clients == 5]
+    e_runs = [run for run in sens if run.e is not None]
+    n200_runs = [run for run in sens if run.clients == 200]
+    addr_runs = [run for run in sens if run.key == matrix.K3ADDR]
+    s3_baselines = [run for run in sens if run.scenario == "s3" and run.cond in ("c1", "c2")]
+
+    assert len(n5) == 20
+    assert len(e_runs) == 20
+    assert len(n200_runs) == 50
+    assert len(addr_runs) == 10
+    assert len(s3_baselines) == 10
+    assert sum(run.queue_mode == matrix.QUEUE_DELAY for run in sens) == 1
+
+    assert all(run.colocate_fraction == 0.0 for run in n5)
+    assert {(run.key, run.cond) for run in n5} == {
+        (matrix.NONE, "c1"), (matrix.NONE, "c2"), (matrix.K3, "c3"), (matrix.K3, "c4"),
+    }
+    assert all(run.scenario == "s1" and run.key == matrix.K3 for run in e_runs)
+    assert {(run.e, run.cond) for run in e_runs} == {
+        (20, "c3"), (20, "c4"), (40, "c3"), (40, "c4"),
+    }
+    assert all(run.scenario == "s1" for run in n200_runs)
+    assert {(run.key, run.cond) for run in n200_runs if run.cond in ("c1", "c2")} == {
+        (matrix.NONE, "c1"), (matrix.NONE, "c2"),
+    }
+    n200_differential = [run for run in n200_runs if run.cond in ("c3", "c4")]
+    assert sum(run.key == matrix.K3 for run in n200_differential) == 30
+    assert sum(run.key == matrix.K1 for run in n200_differential) == 10
+    assert {(run.key, run.cond) for run in addr_runs} == {
+        (matrix.K3ADDR, "c3"), (matrix.K3ADDR, "c4"),
+    }
+    assert all(run.scenario == "s3" and run.colocate_fraction == 0.04 for run in addr_runs)
+    assert all(run.scenario == "s3" and run.colocate_fraction == 0.04 for run in s3_baselines)
+
+    assert not any(
+        run.scenario == "s1" and run.colocate_fraction is not None and run.colocate_fraction > 0
+        for run in sens
+    )
+    assert all(
+        (run.scenario, run.emit_key) == ("s3", "addr")
+        for run in sens if run.key == matrix.K3ADDR
+    )

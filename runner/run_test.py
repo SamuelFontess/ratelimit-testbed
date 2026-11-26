@@ -665,3 +665,185 @@ def test_report_rejects_duplicate_gate_with_location(tmp_path):
 def test_unimplemented_phase_is_rejected_with_context(phase):
     with pytest.raises(run_mod.RunnerError, match=f"fase '{phase}'"):
         run_mod.main(["--phase", phase])
+
+
+def test_sensitivity_parameters_reach_nginx_and_schedule(tmp_path, monkeypatch):
+    root, runs_dir, runner, _ = _fake_runner(tmp_path)
+    run = matrix.Run(
+        "s1", matrix.K3ADDR, "c4", 100, 100, 1, queue_mode=matrix.QUEUE_DELAY,
+        phase=matrix.PHASE_SENS, clients=5, e=7, colocate_fraction=0.2,
+    )
+    commands = []
+    monkeypatch.setattr(run_mod, "_run", lambda cmd: commands.append(cmd))
+
+    run_mod._render(runner, run, runs_dir)
+    params = (runs_dir / "params.env").read_text(encoding="utf-8")
+    assert "E=7\n" in params
+    assert "EMIT_KEY=addr\n" in params
+    assert "QUEUE_MODE=delay\n" in params
+
+    run_mod._schedule(runner, run, runs_dir)
+    schedule_args = commands[-1]
+    assert schedule_args[schedule_args.index("--clients") + 1] == "5"
+    assert schedule_args[schedule_args.index("--colocate-fraction") + 1] == "0.2"
+
+
+def test_sensitivity_configuration_hash_includes_extra_parameters(tmp_path):
+    _, _, runner, _ = _fake_runner(tmp_path)
+    base = matrix.Run(
+        "s1", matrix.K3, "c4", 100, 100, 1, phase=matrix.PHASE_SENS,
+        clients=5, e=7, colocate_fraction=0.2,
+    )
+    original = run_mod._config_sha256(runner, base)
+    for changed in (
+        matrix.Run("s1", matrix.K3, "c4", 100, 100, 1, phase=matrix.PHASE_SENS,
+                   clients=6, e=7, colocate_fraction=0.2),
+        matrix.Run("s1", matrix.K3, "c4", 100, 100, 1, phase=matrix.PHASE_SENS,
+                   clients=5, e=8, colocate_fraction=0.2),
+        matrix.Run("s1", matrix.K3, "c4", 100, 100, 1, phase=matrix.PHASE_SENS,
+                   clients=5, e=7, colocate_fraction=0.3),
+    ):
+        assert run_mod._config_sha256(runner, changed) != original
+
+
+def test_sensitivity_metadata_records_extra_parameters(tmp_path, monkeypatch):
+    _, runs_dir, runner, _ = _fake_runner(tmp_path)
+    run = matrix.Run(
+        "s1", matrix.K3ADDR, "c4", 100, 100, 1, phase=matrix.PHASE_SENS,
+        clients=5, e=7, colocate_fraction=0.2,
+    )
+    run_dir = runs_dir / run.cname()
+    run_dir.mkdir()
+    run_mod._write_meta(
+        runner, run, run_dir, "done", None, None, "start", "end",
+        run_mod._config_sha256(runner, run),
+    )
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["params"]["legit_clients"] == 5
+    assert meta["params"]["emit_rate"] == 7
+    assert meta["params"]["f_coloc"] == 0.2
+    assert meta["params"]["emit_key"] == "addr"
+    assert meta["phase"] == "sens"
+
+
+def _write_core_runs(
+    runs_dir, runs, failed_cname=None, missing_cname=None, missing_artifact=None
+):
+    artifacts = (
+        "nginx.access.log",
+        "nginx.error.log",
+        "attacker.jsonl",
+        "legit.jsonl",
+        "meta.json",
+    )
+    for run in runs:
+        if run.cname() == missing_cname:
+            continue
+        run_dir = runs_dir / run.cname()
+        run_dir.mkdir(parents=True)
+        for artifact in artifacts:
+            if (run.cname(), artifact) == missing_artifact:
+                continue
+            if artifact == "meta.json":
+                status = "failed" if run.cname() == failed_cname else "done"
+                (run_dir / artifact).write_text(
+                    json.dumps({"status": status, "config_sha256": "different-revision"}),
+                    encoding="utf-8",
+                )
+            else:
+                (run_dir / artifact).touch()
+
+
+def test_sensitivity_phase_refuses_core_run_with_failure(tmp_path, monkeypatch, capsys):
+    root, _, runner, _ = _fake_runner(tmp_path)
+    _prepare_sensitivity_main(root, runner, monkeypatch)
+    core_runs = matrix.enumerate_core(int(FAKE_CALIB["LAMBDA"]))
+    core_dir = tmp_path / "core-runs"
+    core_dir.mkdir()
+    failed_cname = core_runs[-1].cname()
+    _write_core_runs(core_dir, core_runs, failed_cname)
+    monkeypatch.setattr(runner, "build", lambda: pytest.fail("não deve construir antes de validar o núcleo"))
+
+    assert run_mod.main(["--phase", "sens", "--core-runs-dir", str(core_dir)]) == 2
+    assert f"{failed_cname}: status failed" in capsys.readouterr().err
+
+
+def test_sensitivity_phase_refuses_missing_core_run(tmp_path, monkeypatch, capsys):
+    root, _, runner, _ = _fake_runner(tmp_path)
+    _prepare_sensitivity_main(root, runner, monkeypatch)
+    core_runs = matrix.enumerate_core(int(FAKE_CALIB["LAMBDA"]))
+    core_dir = tmp_path / "core-runs"
+    core_dir.mkdir()
+    missing_cname = core_runs[-1].cname()
+    _write_core_runs(core_dir, core_runs, missing_cname=missing_cname)
+    monkeypatch.setattr(runner, "build", lambda: pytest.fail("não deve construir antes de validar o núcleo"))
+
+    assert run_mod.main(["--phase", "sens", "--core-runs-dir", str(core_dir)]) == 2
+    assert f"{missing_cname}: corrida ausente" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "artifact",
+    ("nginx.access.log", "nginx.error.log", "attacker.jsonl", "legit.jsonl", "meta.json"),
+)
+def test_sensitivity_phase_refuses_core_run_missing_artifact(
+    tmp_path, monkeypatch, capsys, artifact
+):
+    root, _, runner, _ = _fake_runner(tmp_path)
+    _prepare_sensitivity_main(root, runner, monkeypatch)
+    core_runs = matrix.enumerate_core(int(FAKE_CALIB["LAMBDA"]))
+    core_dir = tmp_path / "core-runs"
+    core_dir.mkdir()
+    cname = core_runs[0].cname()
+    _write_core_runs(core_dir, core_runs, missing_artifact=(cname, artifact))
+    monkeypatch.setattr(runner, "build", lambda: pytest.fail("não deve construir antes de validar o núcleo"))
+
+    assert run_mod.main(["--phase", "sens", "--core-runs-dir", str(core_dir)]) == 2
+    error = capsys.readouterr().err
+    assert f"{cname}: artefato ausente {artifact}" in error
+    assert "(209/210 done)" in error
+
+
+def _prepare_sensitivity_main(root, runner, monkeypatch):
+    (root / "spike").mkdir()
+    (root / "spike" / "REPORT.md").write_text("unused", encoding="utf-8")
+    (root / "runner").mkdir()
+    monkeypatch.setattr(run_mod, "__file__", str(root / "runner" / "run.py"))
+    monkeypatch.setattr(run_mod, "read_report", lambda _: {gate: "PASS" for gate in run_mod.CORE_GATES})
+    monkeypatch.setattr(run_mod, "read_calibration", lambda _: dict(FAKE_CALIB))
+    monkeypatch.setattr(run_mod, "Runner", lambda *args, **kwargs: runner)
+
+
+def test_sensitivity_phase_accepts_core_done_with_other_revision(tmp_path, monkeypatch):
+    root, _, runner, _ = _fake_runner(tmp_path)
+    _prepare_sensitivity_main(root, runner, monkeypatch)
+    core_runs = matrix.enumerate_core(int(FAKE_CALIB["LAMBDA"]))
+    core_dir = tmp_path / "core-runs"
+    core_dir.mkdir()
+    _write_core_runs(core_dir, core_runs)
+    monkeypatch.setattr(matrix, "enumerate_sens", lambda *args: [])
+    monkeypatch.setattr(runner, "build", lambda: None)
+
+    assert run_mod.main(["--phase", "sens", "--core-runs-dir", str(core_dir)]) == 0
+
+
+def test_core_configuration_hash_keeps_original_run_fields(tmp_path):
+    _, _, runner, _ = _fake_runner(tmp_path)
+    run = matrix.enumerate_core(100)[0]
+    old_run_fields = {
+        name: getattr(run, name)
+        for name in ("scenario", "key", "cond", "rate", "burst", "seed", "queue_mode", "phase")
+    }
+    config = {
+        "calibration": runner.calib,
+        "run": old_run_fields,
+        "warmup": runner.warmup_s,
+        "duration": runner.duration_s,
+        "margin": runner.margin_s,
+        "max_inflight": run_mod.TARGET_MAX_INFLIGHT,
+    }
+    digest = run_mod.hashlib.sha256()
+    digest.update(json.dumps(config, sort_keys=True, separators=(",", ":")).encode())
+    digest.update(run_mod._code_fingerprint(runner).encode())
+
+    assert run_mod._config_sha256(runner, run) == digest.hexdigest()

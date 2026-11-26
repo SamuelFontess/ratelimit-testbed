@@ -221,21 +221,39 @@ def _meta(path):
     return meta
 
 
-def consolidate(runs_dir):
-    runs_dir = Path(runs_dir)
-    run_dirs = sorted(d for d in runs_dir.iterdir()
-                      if not d.name.startswith("_") and (d / META_FILE).is_file())
+def _baseline_key(meta):
+    params = meta.get("params") or {}
+    return (
+        meta["scenario"],
+        meta["seed"],
+        params.get("legit_clients", 50),
+        params.get("f_coloc", 0.0),
+    )
+
+
+def consolidate(runs_dirs):
+    if isinstance(runs_dirs, (str, Path)):
+        runs_dirs = (runs_dirs,)
+    run_dirs_by_name = {}
+    for runs_dir in runs_dirs:
+        for run_dir in sorted(Path(runs_dir).iterdir()):
+            if run_dir.name.startswith("_") or not (run_dir / META_FILE).is_file():
+                continue
+            if run_dir.name in run_dirs_by_name:
+                raise ValueError(f"C-NAME repetido entre diretorios: {run_dir.name}")
+            run_dirs_by_name[run_dir.name] = run_dir
+    run_dirs = sorted(run_dirs_by_name.values(), key=lambda path: path.name)
     metas = {run_dir: _meta(run_dir / META_FILE) for run_dir in run_dirs}
     done = {run_dir: meta for run_dir, meta in metas.items() if meta["status"] == DONE}
     baselines = {}
     for run_dir, meta in done.items():
         if meta["cond"] != BASELINE_COND:
             continue
-        pair = (meta["scenario"], meta["seed"])
+        pair = _baseline_key(meta)
         if pair in baselines:
             raise ValueError(
-                f"mais de um C1 para cenario {pair[0]} seed {pair[1]}: "
-                f"{baselines[pair].name} e {run_dir.name}"
+                f"mais de um C1 pareado para cenario {pair[0]} seed {pair[1]} "
+                f"N={pair[2]} f={pair[3]}: {baselines[pair].name} e {run_dir.name}"
             )
         baselines[pair] = run_dir
     c1_legit = {
@@ -244,7 +262,13 @@ def consolidate(runs_dir):
     }
     rows = []
     for run_dir, meta in done.items():
-        c1 = c1_legit.get((meta["scenario"], meta["seed"]))
+        pair = _baseline_key(meta)
+        c1 = c1_legit.get(pair)
+        if meta.get("phase") == "sens" and meta["cond"] in ("c3", "c4") and c1 is None:
+            raise ValueError(
+                f"{run_dir.name}: C1 pareado ausente para cenario={pair[0]} seed={pair[1]} "
+                f"N={pair[2]} f={pair[3]}"
+            )
         rows.append({**_row(run_dir, meta, c1), "computable": c1 is not None})
     return rows
 
@@ -261,7 +285,9 @@ def main(argv):
     parser = argparse.ArgumentParser(
         description="Consolida corridas no formato C-NAME em results.csv"
     )
-    parser.add_argument("runs", type=Path, help="diretorio com um subdiretorio por corrida")
+    parser.add_argument(
+        "runs", type=Path, nargs="+", help="um ou mais diretorios com subdiretorios por corrida"
+    )
     parser.add_argument(
         "--out", type=Path, default=DEFAULT_OUT, help=f"CSV de saida (padrao: {DEFAULT_OUT})"
     )
