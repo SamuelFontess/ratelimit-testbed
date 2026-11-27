@@ -102,6 +102,18 @@ def test_core_names_remain_unchanged():
         "110b141e32f33e5a6a5ecd27a0f442f78f4046da582ff4977b51cebe421166af"
     )
 
+def test_s2b_has_baselines_and_four_ipv6_configurations_per_seed():
+    runs = matrix.enumerate_s2b(100)
+
+    assert len(runs) == 50
+    assert sum(run.cond in ("c1", "c2") for run in runs) == 10
+    differential = [run for run in runs if run.cond in ("c3", "c4")]
+    assert len(differential) == 40
+    assert {(run.key, run.v6_prefix_len) for run in differential} == {
+        (matrix.K2, 64), (matrix.K2, 56), (matrix.K3, 64), (matrix.K3, 56),
+    }
+    assert len({run.cname() for run in runs}) == 50
+
 
 def test_sensitivity_blocks_total_110_and_do_not_overlap_core():
     core = matrix.enumerate_core(100)

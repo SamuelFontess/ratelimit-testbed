@@ -14,12 +14,13 @@ QUEUE_NODELAY = "nodelay"
 QUEUE_DELAY = "delay"
 PHASE_CORE = "core"
 PHASE_SENS = "sens"
+PHASE_S2B = "s2b"
 
 RATE_MULTIPLIERS = (1, 2, 4)
 SENSITIVITY_E_MULTIPLIERS = (2, 4)
 SENSITIVITY_F_S3 = 0.04
 
-LEGIT_CLIENTS = {"s1": 50, "s2a": 50, "s3": 50}
+LEGIT_CLIENTS = {"s1": 50, "s2a": 50, "s2b": 50, "s3": 50}
 CONTROL_FRACTION = 0.1
 COLOCATE_FRACTION = 0.0
 
@@ -40,6 +41,7 @@ class Run:
     clients: int | None = None
     e: int | None = None
     colocate_fraction: float | None = None
+    v6_prefix_len: int | None = None
 
     @property
     def render_key(self) -> str:
@@ -65,6 +67,8 @@ class Run:
             if self.colocate_fraction is not None:
                 extras.append(f"f{self.colocate_fraction:g}")
             return f"sens__{name}" + (f"__{'__'.join(extras)}" if extras else "")
+        if self.v6_prefix_len is not None:
+            name += f"__v6p{self.v6_prefix_len}"
         return name
 
 
@@ -142,6 +146,22 @@ def enumerate_sens(limit_rate: int, base_e: int = 1) -> list[Run]:
                 "s3", K3ADDR, cond, limit_rate, limit_rate, seed,
                 phase=PHASE_SENS, clients=50, colocate_fraction=SENSITIVITY_F_S3,
             ))
+    return runs
+
+def enumerate_s2b(limit_rate: int) -> list[Run]:
+    runs = []
+    for seed in SEEDS:
+        runs.extend((
+            Run("s2b", NONE, "c1", 1, 1, seed, phase=PHASE_S2B),
+            Run("s2b", NONE, "c2", 1, 1, seed, phase=PHASE_S2B),
+        ))
+        for key in (K2, K3):
+            for v6_prefix_len in (64, 56):
+                for cond in ("c3", "c4"):
+                    runs.append(Run(
+                        "s2b", key, cond, limit_rate, limit_rate, seed,
+                        phase=PHASE_S2B, v6_prefix_len=v6_prefix_len,
+                    ))
     return runs
 
 

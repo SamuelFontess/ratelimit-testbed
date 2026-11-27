@@ -26,7 +26,7 @@ readonly FW_COMMENT=testbed-veth-h
 readonly IPTABLES=${IPTABLES:-iptables}
 readonly IP6TABLES=${IP6TABLES:-ip6tables}
 readonly SCENARIO_SNAT=s1
-readonly SCENARIOS="s1 s2a s3"
+readonly SCENARIOS="s1 s2a s2b s3"
 
 fail() { echo "netns-setup.sh: $*" >&2; exit 1; }
 

@@ -874,3 +874,16 @@ def test_core_configuration_hash_keeps_original_run_fields(tmp_path):
     digest.update(run_mod._code_fingerprint(runner).encode())
 
     assert run_mod._config_sha256(runner, run) == digest.hexdigest()
+
+def test_s2b_uses_ipv6_target_and_render_scope(tmp_path):
+    root, runs_dir, runner, _ = _fake_runner(tmp_path)
+    run = matrix.Run(
+        "s2b", matrix.K2, "c3", 100, 100, 1,
+        phase=matrix.PHASE_S2B, v6_prefix_len=56,
+    )
+    run_dir = runs_dir / run.cname()
+    run_dir.mkdir()
+
+    assert run_mod._target_url("s2b", run_mod.KEY_PORTS[matrix.K2]).startswith("http://[")
+    run_mod._render(runner, run, run_dir)
+    assert "V6_PREFIX_LEN=56\n" in (run_dir / "params.env").read_text()

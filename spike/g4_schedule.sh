@@ -6,7 +6,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCHEDULE_PY=$HERE/../gen/legit/schedule.py
 PY=${PYTHON:-${TESTBED_VENV:-$HOME/.venvs/testbed}/bin/python}
-SCENARIOS=${G4_SCENARIOS:-"s1 s2a s3"}
+SCENARIOS=${G4_SCENARIOS:-"s1 s2a s2b s3"}
 SEED_A=${G4_SEED_A:-1}
 SEED_B=${G4_SEED_B:-2}
 LAM=${G4_LAMBDA:-50}

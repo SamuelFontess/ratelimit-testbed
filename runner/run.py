@@ -95,7 +95,7 @@ def install_signal_handlers():
 
 
 def _target_url(scenario: str, port: int) -> str:
-    if scenario == "s2a":
+    if scenario in ("s2a", "s2b"):
         return f"http://[{LISTEN_HOST_V6}]:{port}"
     return f"http://{LISTEN_HOST_V4}:{port}"
 
@@ -330,6 +330,8 @@ def _render(runner: Runner, run: matrix.Run, run_dir: Path) -> None:
         "RCLI": str(int(runner.calib["RCLI"])),
         "EMIT_KEY": run.emit_key,
     }
+    if run.v6_prefix_len is not None:
+        params["V6_PREFIX_LEN"] = str(run.v6_prefix_len)
     params_env = run_dir / "params.env"
     params_env.write_text("".join(f"{k}={v}\n" for k, v in params.items()), encoding="utf-8")
     _run(["bash", str(runner.root / "nginx" / "render.sh"), run.render_key, str(params_env), str(run_dir)])
@@ -363,6 +365,8 @@ def _config_sha256(runner: Runner, run: matrix.Run) -> str:
         name: getattr(run, name)
         for name in ("scenario", "key", "cond", "rate", "burst", "seed", "queue_mode")
     }
+    if run.v6_prefix_len is not None:
+        run_params["v6_prefix_len"] = run.v6_prefix_len
     run_params["phase"] = run.phase
     if run.phase != matrix.PHASE_CORE:
         run_params.update({
@@ -562,7 +566,7 @@ def _write_meta(runner: Runner, run: matrix.Run, run_dir: Path, status: str, err
         "config_sha256": config_sha256,
         "medium": MEDIUM, "started_at": started_at, "ended_at": ended_at, "status": status,
     }
-    if run.phase == matrix.PHASE_SENS:
+    if run.phase in (matrix.PHASE_SENS, matrix.PHASE_S2B):
         meta["phase"] = run.phase
         meta["params"].update({
             "emit_rate": int(run.e if run.e is not None else runner.calib["E"]),
@@ -572,6 +576,8 @@ def _write_meta(runner: Runner, run: matrix.Run, run_dir: Path, status: str, err
                 else matrix.COLOCATE_FRACTION
             ),
         })
+        if run.v6_prefix_len is not None:
+            meta["params"]["v6_prefix_len"] = run.v6_prefix_len
     if error is not None:
         meta["error"] = error
     if prefetch_failures:
@@ -769,7 +775,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs-dir", type=Path, default=None)
     parser.add_argument("--core-runs-dir", type=Path, default=None)
     args = parser.parse_args(argv)
-    if args.phase not in ("core", "sens"):
+    if args.phase not in ("core", "sens", "s2b"):
         raise RunnerError(f"fase {args.phase!r} não é executada pelo runner")
 
     install_signal_handlers()
@@ -800,6 +806,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         runs = matrix.enumerate_sens(limit_rate, int(calib["E"]))
+        done = scan_done(runner.runs_dir, runner, runs)
+        todo = [run for run in runs if run.cname() not in done]
+    elif args.phase == matrix.PHASE_S2B:
+        runs = matrix.enumerate_s2b(limit_rate)
         done = scan_done(runner.runs_dir, runner, runs)
         todo = [run for run in runs if run.cname() not in done]
     else:

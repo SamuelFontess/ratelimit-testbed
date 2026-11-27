@@ -28,6 +28,7 @@ ATTACKER_V4 = ipaddress.ip_network("10.66.0.0/16")
 CONTROL_V4 = ipaddress.ip_network("10.67.0.0/16")
 ATTACKER_V6 = ipaddress.ip_network("fd12:3456:789a::/48")
 CONTROL_V6 = ipaddress.ip_network("fd12:3456:789b::/48")
+S2B_CONTROL_V6 = CONTROL_V6
 S2A_V6_64 = ipaddress.ip_network("fd12:3456:789a:1::/64")
 S3_ATTACKER_24 = ipaddress.ip_network("10.66.0.0/24")
 
@@ -155,6 +156,14 @@ def test_s2a_groups_and_addresses(seed):
     assert within(groups["control"], CONTROL_V6)
     assert within(groups["same_prefix"], S2A_V6_64)
     assert len({c["src"] for c in sched["clients"]}) == N_CLIENTS
+
+@settings(max_examples=25, deadline=None)
+@given(seed=SEEDS)
+def test_s2b_clients_stay_outside_attacker_prefix(seed):
+    sched = make(seed, "s2b")
+    groups = by_group(sched)
+    assert set(groups) == {"control"}
+    assert within(groups["control"], S2B_CONTROL_V6)
 
 
 @settings(max_examples=25, deadline=None)

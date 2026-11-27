@@ -27,6 +27,7 @@ apply_defaults() {
   : "${WORKER_CONNECTIONS:=$DEFAULT_WORKER_CONNECTIONS}"
   WORKER_RLIMIT_NOFILE=$((2 * WORKER_CONNECTIONS + WORKER_RLIMIT_MARGIN))
   : "${EMIT_KEY:=prefix}"
+  : "${V6_PREFIX_LEN:=64}"
 }
 
 check_always_required() {
@@ -83,7 +84,13 @@ render() {
 }
 
 copy_support_files() {
-  if [[ $KEY == k2 || $KEY == k3 ]]; then cp "$HERE/maps/k2_prefix.conf" "$RUN_DIR/k2_prefix.conf"; fi
+  if [[ $KEY == k2 || $KEY == k3 ]]; then
+    case $V6_PREFIX_LEN in
+      64) cp "$HERE/maps/k2_prefix.conf" "$RUN_DIR/k2_prefix.conf" ;;
+      56) cp "$HERE/maps/k2_prefix_56.conf" "$RUN_DIR/k2_prefix.conf" ;;
+      *) fail "V6_PREFIX_LEN deve ser 64 ou 56, recebido '$V6_PREFIX_LEN'" ;;
+    esac
+  fi
   if [[ $KEY == k3 ]]; then cp "$HERE/token/token.js" "$RUN_DIR/token.js"; fi
   if [[ $KEY == k1 && ${PHYS-} == 1 ]]; then
     [[ -f $HERE/../spike/probe.html ]] || fail "página da sonda ausente: $HERE/../spike/probe.html"

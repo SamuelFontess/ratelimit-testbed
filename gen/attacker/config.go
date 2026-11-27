@@ -29,8 +29,10 @@ const (
 	pRepeatMax            = 0.06
 	prefixV4              = "10.66.0.0/16"
 	prefixV6              = "fd12:3456:789a::/48"
+	prefixV6S2b            = "fd12:3456:789a::/56"
 	scenarioS1            = "s1"
 	scenarioS2a           = "s2a"
+	scenarioS2b           = "s2b"
 	scenarioS3            = "s3"
 	forbiddenPathChars    = "@?#"
 	doubleSlash           = "//"
@@ -54,8 +56,9 @@ var defaultHeaders = [][2]string{
 }
 
 var (
-	baseV4 = mustParseCIDR(prefixV4)
-	baseV6 = mustParseCIDR(prefixV6)
+	baseV4    = mustParseCIDR(prefixV4)
+	baseV6    = mustParseCIDR(prefixV6)
+	baseV6S2b  = mustParseCIDR(prefixV6S2b)
 )
 
 func mustParseCIDR(s string) *net.IPNet {
@@ -238,7 +241,7 @@ func inUnitRange(v float64) bool { return v >= 0 && v <= 1 }
 
 func (c config) validate() error {
 	switch c.scenario {
-	case scenarioS1, scenarioS2a, scenarioS3:
+	case scenarioS1, scenarioS2a, scenarioS2b, scenarioS3:
 	default:
 		return fmt.Errorf("cenário desconhecido: %q", c.scenario)
 	}
@@ -309,6 +312,8 @@ func (c config) poolSpec() poolSpec {
 	switch c.scenario {
 	case scenarioS2a:
 		return poolSpec{base: baseV6, perGroup: c.poolSize, groups: 1}
+	case scenarioS2b:
+		return poolSpec{base: baseV6S2b, perGroup: c.poolSize, groups: 1}
 	case scenarioS3:
 		return poolSpec{base: baseV4, perGroup: c.per24, groups: ceilDiv(c.poolSize, c.per24), exclude: rangeSet(1, c.client24)}
 	default:

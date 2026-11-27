@@ -108,7 +108,7 @@ class Alvo(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def render_k2(tmp_path, porta, porta_alvo):
+def render_k2(tmp_path, porta, porta_alvo, v6_prefix_len=64):
     dir_tmp = tmp_path / "k2"
     env = "\n".join([
         "LISTEN_HOST=127.0.0.1",
@@ -117,6 +117,7 @@ def render_k2(tmp_path, porta, porta_alvo):
         "R=50",
         "BURST=50",
         "QUEUE_MODE=nodelay",
+        f"V6_PREFIX_LEN={v6_prefix_len}",
         f"UPSTREAM_ADDR=127.0.0.1:{porta_alvo}",
     ])
     dir_env = tmp_path / "params.env"
@@ -213,6 +214,13 @@ def test_defaults_nao_vazios():
         valor = linha.split(None, 1)[1].rstrip(";").strip()
         assert valor.strip("'\"")
 
+
+def test_render_56_usa_sete_bytes_no_ipv6(tmp_path):
+    dir_tmp = render_k2(tmp_path, PORTA, PORTA + 1, v6_prefix_len=56)
+    mapa = (dir_tmp / "k2_prefix.conf").read_text()
+
+    assert "~(?s)^(.......).........\\z $1;" in mapa
+    assert "~(?s)^(........)........\\z $1;" not in mapa
 
 @given(a=st.integers(0, 255), b=st.integers(0, 255), c=st.integers(0, 255))
 @settings(max_examples=EXEMPLOS_HIPOTESE, deadline=None)

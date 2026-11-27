@@ -3,7 +3,7 @@ import json
 import random
 import sys
 
-SCENARIOS = ("s1", "s2a", "s3")
+SCENARIOS = ("s1", "s2a", "s2b", "s3")
 DEFAULT_CONTROL_FRACTION = 0.1
 DEFAULT_COLOCATE_FRACTION = 0.0
 MAX_THIRD_OCTET = 254
@@ -45,6 +45,12 @@ def _scenario_sources(scenario):
         return (
             lambda i: (_v6("fd12:3456:789b", i), GROUP_CONTROL),
             lambda i: (_v6("fd12:3456:789a:1", i), GROUP_SAME_PREFIX),
+            None,
+        )
+    if scenario == "s2b":
+        return (
+            lambda i: (_v6("fd12:3456:789b:2", i), GROUP_CONTROL),
+            lambda i: (_v6("fd12:3456:789b:2", i), GROUP_CONTROL),
             None,
         )
     return (

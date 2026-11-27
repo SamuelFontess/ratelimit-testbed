@@ -215,6 +215,15 @@ func TestPoolSpecPerScenario(t *testing.T) {
 	}
 }
 
+func TestPoolSpecS2bStaysInsideOwnSlash56(t *testing.T) {
+	cfg := defaults()
+	cfg.scenario = scenarioS2b
+	cfg.poolSize = 100
+	if s := cfg.poolSpec(); s.base != baseV6S2b || s.perGroup != 100 || s.groups != 1 {
+		t.Fatalf("s2b: %+v", s)
+	}
+}
+
 func TestTimeoutDefaultsAreOrdered(t *testing.T) {
 	cfg := mustParse(t)
 	if cfg.partial != defaultPartialTimeout || cfg.total != defaultTotalTimeout || cfg.partial > cfg.total {
