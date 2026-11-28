@@ -21,7 +21,7 @@ $msec \t $remote_addr \t $server_name \t $status \t $request_time \t $upstream_r
 Flags idênticas em atacante e legítimo:
 
 ```
---seed <int> --scenario <s1|s2a|s3> --target <url> --duration <s> --warmup <s>
+--seed <int> --scenario <s1|s2a|s2b|s3> --target <url> --duration <s> --warmup <s>
 --rate <reqps>            # atacante: taxa agregada; legítimo: ignorado (usa agenda)
 --schedule <path>         # legítimo: agenda pré-computada; atacante: pool de IPs/params
 --out <path.jsonl>        # uma linha JSON por transação: {t_start,t_end,status,outcome}
@@ -36,7 +36,7 @@ Flags idênticas em atacante e legítimo:
 ## C-NAME: diretório de uma corrida
 
 ```
-<scenario>__<key>__<cond>__r<rate>__burst<b>__seed<seed>__<delay|nodelay>/
+<scenario>__<key>__<cond>__r<rate>__burst<b>__seed<seed>__<delay|nodelay>[__v6p<64|56>]/
   nginx.access.log  nginx.error.log  attacker.jsonl  legit.jsonl  meta.json
 ```
 
@@ -56,13 +56,13 @@ Flags idênticas em atacante e legítimo:
 | `group` | enum | `same_ip`, `same_prefix`, `control` (só no legítimo) |
 | `t_plan`, `late_ms` | float | só no legítimo |
 
-**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium (virtual|wifi|cabo|tailscale), started_at, ended_at, status: done|failed, error?, prefetch_failures?, cpu_pct?, zone_states?}`.
+**`meta.json`**: `{scenario, key, cond, rate, burst, seed, queue_mode, warmup, duration, params{}, versions[], config_sha256, medium (virtual|wifi|cabo|tailscale), started_at, ended_at, status: done|failed, error?, prefetch_failures?, cpu_pct?, zone_states?}`. Em S2b, `params.v6_prefix_len` identifica o escopo renderizado (`64` ou `56`).
 `status: done` exige os 5 artefatos do C-NAME. `config_sha256` cobre a calibração, os parâmetros da corrida e o conteúdo, por caminho relativo, dos `*.go` (exceto `_test.go`) e `go.mod` do alvo/geradores, dos `*.tmpl`, `*.js`, `*.conf` e `*.sh` do Nginx e de `net/*.sh`; alterações invalidam a retomada e executam outra vez, preservando a tentativa anterior em `runs/_failed/`, que o consolidador ignora. `warmup` e `duration` (s, no nível do objeto) definem a janela do ataque; `cpu_pct` e `zone_states` são opcionais (ver "Métricas do consolidador").
 
 **`calibration.env`**: `LAMBDA`, `ATTACK_RATE`, `S3_IPS`, `E`, `F_COLOC`, `RCLI`, `HOST_LAN_IP` (opcional).
 
-**`results.csv`**: uma linha por corrida `status: done`: `run` (nome do diretório C-NAME), as chaves de `meta.json` (`scenario`, `key`, `cond`, `rate`, `burst`, `seed`, `queue_mode`) + `containment_rps_refused`, `containment_rps_upstream`, `pft`, `pft_same_ip`, `pft_same_prefix`, `pft_control`, `pft_threshold_1s`, `pft_threshold_2s`, `goodput`, `p95`, `p99`, `cpu_pct`, `zone_states`, `late_events`, `computable`.
-`computable = false` quando falta o C1 pareado. Coluna sem dado fica vazia, nunca zero. Gravado por `analysis/consolidate.py <corridas> [<corridas> ...] [--out results/results.csv]`; para C3/C4 sens, a falta de C1 pareado aborta a consolidação.
+**`results.csv`**: uma linha por corrida `status: done`: `run` (nome do diretório C-NAME), as chaves de `meta.json` (`scenario`, `key`, `cond`, `rate`, `burst`, `seed`, `queue_mode`) + `containment_rps_refused`, `containment_rps_upstream`, `pft`, `pft_same_ip`, `pft_same_prefix`, `pft_control`, `pft_threshold_1s`, `pft_threshold_2s`, `goodput`, `p95`, `p99`, `cpu_pct`, `zone_states`, `late_events`, `computable`. Em S2b, o escopo é preservado no C-NAME (`__v6p64` ou `__v6p56`) e no `params.v6_prefix_len` do `meta.json`.
+`computable = false` quando falta o C1 pareado. Coluna sem dado fica vazia, nunca zero. Gravado por `analysis/consolidate.py <corridas> [<corridas> ...] [--out results/results.csv]`; para C3/C4 sens e S2b, a falta de C1 pareado aborta a consolidação.
 
 ## Calibração G9
 
@@ -149,8 +149,7 @@ Cada critério C1 a C5 da Tabela 1 do artigo da Unidade II vira uma linha de `re
 
 | Campo | Tipo | Padrão | Significado |
 |---|---|---|---|
-| `per_24` | int | 8 | IPs por `/24` (v4) ou por `/64` (v6), com tolerância ±2 |
-| `pool_size` | int | 2000 | tamanho-alvo do pool de IPs de origem |
+| `per_24` | int | 8 | IPs por `/24` (v4) ou por `/64` (v6), com tolerância ±2; em S2b o pool usa 256 grupos `/64` dentro do `/56` |
 | `client_24_count` | int | 5 | em S3, quantos `/24` de clientes (`10.66.1.0/24`…) pular; o atacante inclui `10.66.0.0/24` |
 | `p_repeat` | float | 0,02 | probabilidade de repetir um IP já usado (faixa 0,002–0,06) |
 | `post_ratio` | float | 0,3 | fração de requisições POST |
@@ -281,3 +280,4 @@ Qualquer alteração depois do congelamento é registrada neste arquivo, com dat
 | 2026-11-26 | C-NET | `DEFAULT_WORKER_CONNECTIONS=262144` (igual em todas as chaves, inclusive `none`); `worker_rlimit_nofile=525312`, abaixo do hard limit `1048576` observado na VM oficial | Nginx, Runner, gates G9/G10 |
 | 2026-11-26 | Runner, consolidador, sensibilidades | A fase `sens` enumera 110 corridas sem alterar os C-NAME do núcleo: N=5 usa 5 seeds × C1/C2 (`none`) + C3/C4 (K3), f=0 (20; o único ponto `delay` substitui seu `nodelay`); E usa 2E e 4E em S1/K3/C3–C4 × 5 seeds (20); N=200 usa C1/C2 e K3 em 3 pontos + K1 em 1 ponto, C3/C4 × 5 seeds (50); S3 usa K3addr e C1/C2 `none` na mesma condição f=0,04 × 5 seeds (20). `f` só se aplica a S3, logo não há bloco S1 com f>0; 0,04 dá round(0,04×45)=2 clientes co-localizados entre 45 legítimos não-controle. Consolidador aceita vários diretórios, rejeita C-NAME/C1 duplicados e pareia por cenário, seed, N e f; sens C3/C4 sem C1 são erro. `--core-runs-dir` separado (padrão `--runs-dir`) valida os C-NAME do núcleo, status `done` e cinco artefatos sem comparar seu `config_sha256` de revisão fixa. | runner (`matrix.py`, `run.py`), consolidador, agenda legítima |
 | 2026-11-26 | G9/S3 pool (D21) | `S3_IPS` passa de 2.000 para 1.600 (200 `/24`): o `10.66.0.0/16` tem 256 grupos, 45 `/24` de clientes são pulados e restam 211; o runner rejeita se `ceil(S3_IPS/8)+45>256` | G9, runner, artigo, README |
+| 2026-11-27 | S2b IPv6 | Novo cenário com C1/C2 e C3/C4 para K2/K3 em `/64` e `/56`, cinco seeds; o C-NAME recebe `__v6p64`/`__v6p56`, e o pool `/56` percorre 256 sub-redes `/64` | runner, atacante, legítimo, Nginx, consolidador, artigo |
