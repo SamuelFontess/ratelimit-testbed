@@ -78,7 +78,11 @@ func poolV6(base *net.IPNet, perGroup, groups int, rng *rand.Rand) ([]net.IP, er
 		for range groupCount(perGroup, rng) {
 			ip := make(net.IP, net.IPv6len)
 			copy(ip, net16)
-			binary.BigEndian.PutUint16(ip[subnetByte:], binary.BigEndian.Uint16(net16[subnetByte:])+uint16(idx))
+			if subnetBits == 8 {
+				ip[subnetByte] = byte(idx)
+			} else {
+				binary.BigEndian.PutUint16(ip[subnetByte:], binary.BigEndian.Uint16(net16[subnetByte:])+uint16(idx))
+			}
 			binary.BigEndian.PutUint64(ip[8:], rng.Uint64()|1)
 			ips = append(ips, ip)
 		}

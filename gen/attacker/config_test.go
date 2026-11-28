@@ -218,8 +218,8 @@ func TestPoolSpecPerScenario(t *testing.T) {
 func TestPoolSpecS2bStaysInsideOwnSlash56(t *testing.T) {
 	cfg := defaults()
 	cfg.scenario = scenarioS2b
-	cfg.poolSize = 100
-	if s := cfg.poolSpec(); s.base != baseV6S2b || s.perGroup != 100 || s.groups != 1 {
+	cfg.poolSize = 2000
+	if s := cfg.poolSpec(); s.base != baseV6S2b || s.perGroup != 8 || s.groups != 256 {
 		t.Fatalf("s2b: %+v", s)
 	}
 }

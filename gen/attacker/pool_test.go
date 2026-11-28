@@ -132,3 +132,24 @@ func TestPoolV6GroupsUseDistinctSlash64(t *testing.T) {
 		t.Fatalf("esperava %d /64 distintos, vi %d", groups, len(subnets))
 	}
 }
+
+func TestPoolS2bSpansSlash64sInsideSlash56(t *testing.T) {
+	cfg := defaults()
+	cfg.scenario = scenarioS2b
+	cfg.poolSize = 2000
+	spec := cfg.poolSpec()
+	ips, err := buildPool(spec.base, spec.perGroup, spec.groups, spec.exclude, newRNG(9, poolStream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subnets := map[string]bool{}
+	for _, ip := range ips {
+		if !spec.base.Contains(ip) {
+			t.Fatalf("%s fora de %s", ip, spec.base)
+		}
+		subnets[string(ip[:8])] = true
+	}
+	if len(subnets) != 256 {
+		t.Fatalf("esperava 256 /64 distintos dentro do /56, vi %d", len(subnets))
+	}
+}

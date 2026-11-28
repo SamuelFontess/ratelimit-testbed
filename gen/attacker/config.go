@@ -34,6 +34,7 @@ const (
 	scenarioS2a           = "s2a"
 	scenarioS2b           = "s2b"
 	scenarioS3            = "s3"
+	s2bV6Groups          = 1 << 8
 	forbiddenPathChars    = "@?#"
 	doubleSlash           = "//"
 	maxTokenRunSeconds    = 270
@@ -313,7 +314,7 @@ func (c config) poolSpec() poolSpec {
 	case scenarioS2a:
 		return poolSpec{base: baseV6, perGroup: c.poolSize, groups: 1}
 	case scenarioS2b:
-		return poolSpec{base: baseV6S2b, perGroup: c.poolSize, groups: 1}
+		return poolSpec{base: baseV6S2b, perGroup: ceilDiv(c.poolSize, s2bV6Groups), groups: s2bV6Groups}
 	case scenarioS3:
 		return poolSpec{base: baseV4, perGroup: c.per24, groups: ceilDiv(c.poolSize, c.per24), exclude: rangeSet(1, c.client24)}
 	default:
