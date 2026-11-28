@@ -24,11 +24,12 @@ A métrica de dano é o **pft** (*probability of failed transactions*), de Mirko
 |---|---|
 | **S1** | CGNAT: clientes legítimos atrás de um IPv4 compartilhado com origens do ataque (SNAT) |
 | **S2a** | rotação de endereços IPv6 dentro de um único `/64` |
+| **S2b** | atacante distribui fontes por 256 `/64` dentro de um `/56` próprio; K2/K3 são comparados nos escopos `/64` e `/56` |
 | **S3** | proxy residencial: 1.600 IPs em 200 `/24` (200 dos 211 grupos disponíveis no `/16` sintético) |
 
 Cada corrida roda em uma de quatro condições: **C1** sem limitador e sem ataque (dá o denominador do pft), **C2** sem limitador e com ataque (prova que o ataque machuca), **C3** com limitador e sem ataque (o dano colateral mínimo) e **C4** com limitador e com ataque.
 
-A matriz do núcleo tem 16 corridas por seed em S1, 14 em S2a e 12 em S3, com 5 seeds pareadas: **210 corridas**. O resultado é comparativo entre chaves, com curvas de Pareto contenção × pft e intervalo de confiança de 95% da diferença pareada por seed. Não é o número da internet real.
+A matriz do núcleo tem 16 corridas por seed em S1, 14 em S2a e 12 em S3, com 5 seeds pareadas: **210 corridas**. S2b é uma fase adicional de 50 corridas (C1/C2 e K2/K3 em C3/C4, nos dois escopos IPv6). O resultado é comparativo entre chaves, com curvas de Pareto contenção × pft e intervalo de confiança de 95% da diferença pareada por seed. Não é o número da internet real.
 
 ## Arquitetura
 
@@ -113,12 +114,12 @@ O gate rápido roda: varredura de segredos, sintaxe de shell, `go vet` e `go tes
 python runner/run.py --phase core --runs-dir runs/
 ```
 
-`runner/matrix.py` enumera 210 corridas de núcleo (5 seeds × S1=16, S2a=14, S3=12) e `enumerate_sens()` enumera 110 sensibilidades: blocos de 20 (N=5/S1, f=0), 20 (E=2E/4E em S1), 50 (N=200/S1) e 20 (K3addr + baselines S3 em f=0,04). f aplica-se a S3, não a S1; o ponto `delay` substitui um `nodelay` sem alterar a contagem. As chaves diferenciais do núcleo usam `R = 1×/2×/4× LAMBDA` e `burst = R`, com `ATTACK_RATE` fixo. Execute `python runner/run.py --phase sens --runs-dir runs-sens/ --core-runs-dir runs-core/`; se `--core-runs-dir` não for informado, usa `--runs-dir`. Consolide as duas árvores com `python analysis/consolidate.py runs-core/ runs-sens/`. O bloqueio valida os 210 C-NAME do núcleo, status `done` e cinco artefatos, sem comparar `config_sha256` do núcleo; esse hash cobre parâmetros, calibração, `*.go` (exceto `_test.go`), `go.mod`, arquivos `*.tmpl`, `*.js`, `*.conf`, `*.sh` do Nginx e `net/*.sh`, não o código do runner. Os C-NAME sens têm prefixo `sens__` e a retomada valida artefatos e `config_sha256` sensível. `--phase real` e fases desconhecidas são recusadas.
+`runner/matrix.py` enumera 210 corridas de núcleo (5 seeds × S1=16, S2a=14, S3=12), `enumerate_s2b()` enumera 50 corridas (C1/C2 + K2/K3 em C3/C4 × `/64`/`/56` × 5 seeds) e `enumerate_sens()` enumera 110 sensibilidades: blocos de 20 (N=5/S1, f=0), 20 (E=2E/4E em S1), 50 (N=200/S1) e 20 (K3addr + baselines S3 em f=0,04). Execute `python runner/run.py --phase s2b --runs-dir runs-s2b/`; consolide com `python analysis/consolidate.py runs-s2b/ --out results/s2b.csv`. A fase `sens` continua usando `--core-runs-dir` para validar o núcleo. `f` aplica-se a S3, não a S1; o ponto `delay` substitui um `nodelay` sem alterar a contagem.`
 
 ### Rede sintética
 
 ```bash
-sudo -n bash net/netns-setup.sh s1      # gen + veth + rotas; s1 acrescenta o SNAT (s2a e s3 ficam sem)
+sudo -n bash net/netns-setup.sh s1      # gen + veth + rotas; s1 acrescenta o SNAT (s2a, s2b e s3 ficam sem)
 sudo -n bash net/netns-teardown.sh      # remove tudo; código 0 quando nada existe
 ```
 
